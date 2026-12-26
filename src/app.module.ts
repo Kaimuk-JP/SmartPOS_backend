@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { EventEmitterModule } from '@nestjs/event-emitter';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { SupabaseModule } from './supabase/supabase.module';
@@ -25,6 +26,8 @@ import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    // event ภายในโปรเซส สำหรับงานรองที่ไม่ต้องเสร็จพร้อมคำขอ (เช่น staff log หลังขาย)
+    EventEmitterModule.forRoot(),
     // Global Rate Limit: 100 requests per 60 seconds
     ThrottlerModule.forRoot([{
       ttl: 60000,

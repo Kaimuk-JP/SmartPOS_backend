@@ -132,7 +132,7 @@ export class SalesController {
         return this.salesService.create({
             ...createSaleDto,
             staffId: req.user.userId
-        }, req.user.shopName);
+        }, req.user.shopName, req.user.shopId);
     }
 
     @Put(':id')

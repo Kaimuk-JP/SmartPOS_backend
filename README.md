@@ -67,8 +67,9 @@ CORS_ORIGINS=https://pos.bittern-komodo.ts.net   # ไม่บังคับ �
 2. `database_master_setup.sql` สร้างตารางทั้งหมดและบัญชีทดลอง
 3. `local/db/02-lock-anon.sql` ปิดสิทธิ์ผู้ใช้ที่ยังไม่ล็อกอิน ให้อ่านได้เฉพาะข้อมูลที่หน้าเว็บใช้ตรงๆ
 4. `local/db/03-held-bills-shop-id.sql` เพิ่มคอลัมน์ `shop_id` ของบิลที่พัก
+5. `local/db/04-sales-atomic-create.sql` ฟังก์ชัน `pos_create_sale` บันทึกบิลขายทั้งก้อนใน transaction เดียว (backend ต้องมีฟังก์ชันนี้ ไม่งั้นขายไม่ได้) และเพิ่มคอลัมน์ `sale_id` ของประวัติสต็อก
 
-ถ้าจะใช้ PostgreSQL ของตัวเองหรือ Supabase: สร้าง role 4 ตัวตามข้อ 1 (Supabase มีให้แล้ว) แล้วรันไฟล์ข้อ 2-4 ด้วย `psql` ส่วน `reset_database.sql` ล้างข้อมูลทั้งหมด ใช้เฉพาะตอนพัฒนา
+ถ้าจะใช้ PostgreSQL ของตัวเองหรือ Supabase: สร้าง role 4 ตัวตามข้อ 1 (Supabase มีให้แล้ว) แล้วรันไฟล์ข้อ 2-5 ด้วย `psql` ส่วน `reset_database.sql` ล้างข้อมูลทั้งหมด ใช้เฉพาะตอนพัฒนา
 `additional_seed_data.sql` คือข้อมูลตัวอย่างเพิ่มเติม (ไม่บังคับ)
 
 ## คำสั่งที่ใช้บ่อย
@@ -77,6 +78,7 @@ CORS_ORIGINS=https://pos.bittern-komodo.ts.net   # ไม่บังคับ �
 npm run build        # คอมไพล์เป็น dist/
 npm run start:prod   # รัน dist/main
 npm run test         # unit test
+TEST_DATABASE_URL=postgres://user@127.0.0.1:5432/smartpos npm run test:db   # test การบันทึกบิลกับ PostgreSQL จริง (อย่าชี้ไปที่ฐานข้อมูลร้านจริง)
 npm run lint
 ```
 
