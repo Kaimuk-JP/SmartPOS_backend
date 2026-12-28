@@ -29,7 +29,7 @@ BEGIN
     UPDATE public.rewards SET stock = stock - 1 WHERE id = p_reward_id;
 
     INSERT INTO public.reward_redemptions (customer_id, reward_id, points_spent, status)
-    VALUES (p_customer_id, p_reward_id, v_cost, 'pending')
+    VALUES (p_customer_id, p_reward_id, v_cost, 'completed') -- พนักงานแลกให้ที่หน้าร้าน ลูกค้าได้ของทันที
     RETURNING * INTO v_row;
     RETURN v_row;
 END;
