@@ -19,6 +19,7 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
 import { StaffOrMemberGuard } from '../auth/guards/staff-or-member.guard';
+import { ShopOwns } from '../auth/guards/shop-owns.guard';
 import { signMemberToken } from '../auth/member-token';
 import { Throttle } from '@nestjs/throttler';
 import { PaginationDto } from '../common/dto/pagination.dto';
@@ -45,7 +46,7 @@ export class CustomersController {
     }
 
     @Get(':id')
-    @UseGuards(StaffOrMemberGuard)   // พนักงาน หรือสมาชิกที่ดูข้อมูลตัวเอง
+    @UseGuards(StaffOrMemberGuard, ShopOwns('customers'))   // พนักงาน หรือสมาชิกที่ดูข้อมูลตัวเอง
     async findOne(@Param('id') id: string) {
         // ... (unchanged)
         const customer = await this.customersService.findOne(+id);
@@ -55,9 +56,8 @@ export class CustomersController {
 
     @Get('phone/:phone')
     @UseGuards(JwtAuthGuard)   // เฉพาะพนักงาน (ค้นลูกค้าจากเบอร์)
-    async findByPhone(@Param('phone') phone: string) {
-        // ... (unchanged)
-        const customer = await this.customersService.findByPhone(phone);
+    async findByPhone(@Param('phone') phone: string, @Req() req) {
+        const customer = await this.customersService.findByPhone(phone, req.user.shopId);
         if (!customer) throw new HttpException('Customer not found', HttpStatus.NOT_FOUND);
         return customer;
     }
@@ -91,7 +91,7 @@ export class CustomersController {
     }
 
     @Put(':id')
-    @UseGuards(JwtAuthGuard)
+    @UseGuards(JwtAuthGuard, ShopOwns('customers'))
     async update(@Param('id') id: string, @Body() updateCustomerDto: UpdateCustomerDto) {
         const customer = await this.customersService.update(+id, updateCustomerDto);
         if (!customer) {
@@ -101,7 +101,7 @@ export class CustomersController {
     }
 
     @Delete(':id')
-    @UseGuards(JwtAuthGuard, RolesGuard)
+    @UseGuards(JwtAuthGuard, RolesGuard, ShopOwns('customers'))
     @Roles('admin')
     async delete(@Param('id') id: string) {
         const success = await this.customersService.delete(+id);

@@ -7,6 +7,7 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { PaginationDto } from '../common/dto/pagination.dto';
 
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
+import { ShopOwns } from '../auth/guards/shop-owns.guard';
 
 @Controller('coupons')
 export class CouponsController {
@@ -46,6 +47,7 @@ export class CouponsController {
     }
 
     @Get(':id')
+    @UseGuards(JwtAuthGuard, ShopOwns('coupons'))
     async findOne(@Param('id') id: string) {
         const coupon = await this.couponsService.findOne(+id);
         if (!coupon) throw new HttpException('Coupon not found', HttpStatus.NOT_FOUND);
@@ -71,7 +73,7 @@ export class CouponsController {
     }
 
     @Put(':id')
-    @UseGuards(JwtAuthGuard, RolesGuard)
+    @UseGuards(JwtAuthGuard, RolesGuard, ShopOwns('coupons'))
     @Roles('admin')
     async update(@Param('id') id: string, @Body() dto: UpdateCouponDto) {
         const coupon = await this.couponsService.update(+id, dto);
@@ -80,7 +82,7 @@ export class CouponsController {
     }
 
     @Delete(':id')
-    @UseGuards(JwtAuthGuard, RolesGuard)
+    @UseGuards(JwtAuthGuard, RolesGuard, ShopOwns('coupons'))
     @Roles('admin')
     async delete(@Param('id') id: string) {
         if (!await this.couponsService.delete(+id)) throw new HttpException('Coupon not found', HttpStatus.NOT_FOUND);

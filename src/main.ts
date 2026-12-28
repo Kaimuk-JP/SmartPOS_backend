@@ -25,8 +25,8 @@ async function bootstrap() {
         ...(process.env.CORS_ORIGINS ?? '').split(',').map((o) => o.trim()).filter(Boolean),
       ];
 
+      // ห้ามเปิดทั้ง *.vercel.app: ใครก็ deploy หน้าเว็บที่นั่นแล้วเรียก API ด้วย cookie ของพนักงานได้
       const isAllowed = allowedOrigins.includes(origin) ||
-        origin.endsWith('.vercel.app') ||
         /^http:\/\/localhost:\d+$/.test(origin);
 
       if (isAllowed) {

@@ -76,13 +76,14 @@ export class CustomersService {
         return this.mapToCustomer(data);
     }
 
-    async findByPhone(phone: string): Promise<Customer | null> {
-        const { data, error } = await this.supabaseService
+    async findByPhone(phone: string, shopId?: string): Promise<Customer | null> {
+        let query = this.supabaseService
             .getClient()
             .from('customers')
             .select('*')
-            .eq('phone', phone)
-            .single();
+            .eq('phone', phone);
+        if (shopId) query = query.eq('shop_id', shopId);
+        const { data, error } = await query.single();
 
         if (error) return null;
         return this.mapToCustomer(data);

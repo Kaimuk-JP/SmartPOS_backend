@@ -8,6 +8,7 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { PaginationDto } from '../common/dto/pagination.dto';
 
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
+import { ShopOwns } from '../auth/guards/shop-owns.guard';
 
 @Controller('rewards')
 export class RewardsController {
@@ -50,7 +51,7 @@ export class RewardsController {
     }
 
     @Put(':id')
-    @UseGuards(JwtAuthGuard, RolesGuard)
+    @UseGuards(JwtAuthGuard, RolesGuard, ShopOwns('rewards'))
     @Roles('admin')
     async update(@Req() req, @Param('id') id: string, @Body() updateRewardDto: UpdateRewardDto) {
         const reward = await this.rewardsService.update(+id, updateRewardDto, req.user.userId);
@@ -59,7 +60,7 @@ export class RewardsController {
     }
 
     @Delete(':id')
-    @UseGuards(JwtAuthGuard, RolesGuard)
+    @UseGuards(JwtAuthGuard, RolesGuard, ShopOwns('rewards'))
     @Roles('admin')
     async delete(@Req() req, @Param('id') id: string) {
         const success = await this.rewardsService.delete(+id, req.user.userId);
@@ -70,13 +71,11 @@ export class RewardsController {
     @Post('redeem')
     @UseGuards(JwtAuthGuard)
     async redeem(@Req() req, @Body() redeemDto: RedeemRewardDto) {
-        const redemption = await this.rewardsService.redeem(redeemDto, req.user.userId);
-        if (!redemption) throw new HttpException('Redemption failed', HttpStatus.BAD_REQUEST);
-        return redemption;
+        return this.rewardsService.redeem(redeemDto, req.user.shopId, req.user.userId);
     }
 
     @Get('redemptions/:customerId')
-    @UseGuards(StaffOrMemberGuard)   // พนักงาน หรือสมาชิกที่ดูประวัติแลกของตัวเอง
+    @UseGuards(StaffOrMemberGuard, ShopOwns('customers', 'customerId'))   // พนักงาน หรือสมาชิกที่ดูประวัติแลกของตัวเอง
     getRedemptions(@Param('customerId') customerId: string) {
         return this.rewardsService.getRedemptionsByCustomer(+customerId);
     }

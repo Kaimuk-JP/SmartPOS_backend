@@ -8,6 +8,7 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { PaginationDto } from '../common/dto/pagination.dto';
 
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
+import { ShopOwns } from '../auth/guards/shop-owns.guard';
 
 @Controller('promotions')
 export class PromotionsController {
@@ -75,7 +76,7 @@ export class PromotionsController {
     }
 
     @Put(':id')
-    @UseGuards(JwtAuthGuard, RolesGuard)
+    @UseGuards(JwtAuthGuard, RolesGuard, ShopOwns('promotions'))
     @Roles('admin')
     async update(@Param('id') id: string, @Body() dto: UpdatePromotionDto) {
         const promo = await this.promotionsService.update(+id, dto);
@@ -84,7 +85,7 @@ export class PromotionsController {
     }
 
     @Put(':id/products')
-    @UseGuards(JwtAuthGuard, RolesGuard)
+    @UseGuards(JwtAuthGuard, RolesGuard, ShopOwns('promotions'))
     @Roles('admin')
     async setProducts(@Param('id') id: string, @Body() body: { product_ids: number[] }) {
         await this.promotionProductsService.setProductsForPromotion(+id, body.product_ids);
@@ -92,7 +93,7 @@ export class PromotionsController {
     }
 
     @Delete(':id')
-    @UseGuards(JwtAuthGuard, RolesGuard)
+    @UseGuards(JwtAuthGuard, RolesGuard, ShopOwns('promotions'))
     @Roles('admin')
     async delete(@Param('id') id: string) {
         if (!await this.promotionsService.delete(+id)) throw new HttpException('Promotion not found', HttpStatus.NOT_FOUND);

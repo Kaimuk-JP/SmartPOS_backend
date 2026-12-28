@@ -6,6 +6,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
+import { ShopOwns } from '../auth/guards/shop-owns.guard';
 
 @Controller('categories')
 export class CategoriesController {
@@ -52,14 +53,14 @@ export class CategoriesController {
     }
 
     @Put(':id')
-    @UseGuards(JwtAuthGuard, RolesGuard) // Added Guards here
+    @UseGuards(JwtAuthGuard, RolesGuard, ShopOwns('categories')) // Added Guards here
     @Roles('admin', 'staff')
     update(@Req() req, @Param('id', ParseIntPipe) id: number, @Body() dto: UpdateCategoryDto) {
         return this.categoriesService.update(id, dto, req.user.userId);
     }
 
     @Delete(':id')
-    @UseGuards(JwtAuthGuard, RolesGuard) // Added Guards here
+    @UseGuards(JwtAuthGuard, RolesGuard, ShopOwns('categories')) // Added Guards here
     @Roles('admin')
     delete(@Req() req, @Param('id', ParseIntPipe) id: number) {
         return this.categoriesService.delete(id, req.user.userId);

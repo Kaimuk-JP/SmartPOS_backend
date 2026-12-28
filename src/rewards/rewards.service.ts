@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import { SupabaseService } from '../supabase/supabase.service';
 import { CreateRewardDto, UpdateRewardDto, RedeemRewardDto } from './dto/reward.dto';
 import { Reward, RewardRedemption } from './interfaces/reward.interface';
@@ -72,7 +72,7 @@ export class RewardsService {
             .getClient()
             .from('rewards')
             .select('*')
-            .eq('is_active', true)
+            .eq('active', true)
             .gt('stock', 0)
             .order('created_at', { ascending: false });
 
@@ -100,12 +100,12 @@ export class RewardsService {
 
     async create(dto: CreateRewardDto, userId?: number, shopId?: string): Promise<Reward> {
         const insertData: any = {
-            title: dto.title,
+            name: dto.title,
             description: dto.description,
             points_required: dto.pointsRequired,
             stock: dto.stock,
             image_url: dto.imageUrl,
-            is_active: true,
+            active: true,
         };
 
         if (shopId) insertData.shop_id = shopId;
@@ -122,7 +122,7 @@ export class RewardsService {
         if (userId) {
             await this.staffLogsService.createLog(userId, 'CREATE_REWARD', {
                 rewardId: data.id,
-                title: data.title
+                title: data.name
             });
         }
 
@@ -131,12 +131,12 @@ export class RewardsService {
 
     async update(id: number, dto: UpdateRewardDto, userId?: number): Promise<Reward | null> {
         const updateData: Record<string, unknown> = {};
-        if (dto.title) updateData.title = dto.title;
+        if (dto.title) updateData.name = dto.title;
         if (dto.description) updateData.description = dto.description;
         if (dto.pointsRequired !== undefined) updateData.points_required = dto.pointsRequired;
         if (dto.stock !== undefined) updateData.stock = dto.stock;
         if (dto.imageUrl) updateData.image_url = dto.imageUrl;
-        if (dto.isActive !== undefined) updateData.is_active = dto.isActive;
+        if (dto.isActive !== undefined) updateData.active = dto.isActive;
 
         const { data, error } = await this.supabaseService
             .getClient()
@@ -162,7 +162,7 @@ export class RewardsService {
         // Get reward info before delete for logging
         const { data: reward } = await this.supabaseService.getClient()
             .from('rewards')
-            .select('title')
+            .select('name')
             .eq('id', id)
             .single();
 
@@ -175,63 +175,32 @@ export class RewardsService {
         if (!error && userId && reward) {
             await this.staffLogsService.createLog(userId, 'DELETE_REWARD', {
                 rewardId: id,
-                title: reward.title
+                title: reward.name
             });
         }
 
         return !error;
     }
 
-    async redeem(dto: RedeemRewardDto, userId?: number): Promise<RewardRedemption | null> {
-        const reward = await this.findOne(dto.rewardId);
-        if (!reward || reward.stock <= 0) {
-            throw new Error('Reward out of stock or not found');
+    async redeem(dto: RedeemRewardDto, shopId: string, userId?: number): Promise<RewardRedemption> {
+        // ตัดแต้ม ตัดสต็อก และบันทึกประวัติในธุรกรรมเดียว (local/db/05-reward-redeem.sql)
+        const { data, error } = await this.supabaseService.getClient().rpc('pos_redeem_reward', {
+            p_customer_id: dto.customerId,
+            p_reward_id: dto.rewardId,
+            p_shop_id: shopId,
+        });
+        if (error) {
+            if (error.code === 'SPRWD' || error.code === 'SPPTS') {
+                throw new HttpException(error.message, HttpStatus.BAD_REQUEST);
+            }
+            throw error;
         }
 
-        const supabase = this.supabaseService.getClient();
-
-        // 0. Check customer points
-        const { data: customer, error: custError } = await supabase
-            .from('customers')
-            .select('points')
-            .eq('id', dto.customerId)
-            .single();
-
-        if (custError || !customer) throw new Error('Customer not found');
-        if (customer.points < reward.pointsRequired) {
-            throw new Error('Insufficient points');
-        }
-
-        // 1. Decrease stock
-        await this.update(reward.id, { stock: reward.stock - 1 });
-
-        // 1.5 Deduct points from customer
-        await supabase
-            .from('customers')
-            .update({ points: customer.points - reward.pointsRequired })
-            .eq('id', dto.customerId);
-
-        // 2. Create redemption record
-        const { data, error } = await supabase
-            .from('reward_redemptions')
-            .insert([{
-                customer_id: dto.customerId,
-                reward_id: dto.rewardId,
-                points_used: reward.pointsRequired,
-                status: 'pending',
-            }])
-            .select()
-            .single();
-
-        if (error) return null;
-
-        // Log action
         if (userId) {
             await this.staffLogsService.createLog(userId, 'REDEEM_REWARD', {
                 rewardId: dto.rewardId,
-                rewardTitle: reward.title,
                 customerId: dto.customerId,
-                pointsUsed: reward.pointsRequired
+                pointsUsed: data.points_spent,
             });
         }
 
@@ -244,7 +213,7 @@ export class RewardsService {
             .from('reward_redemptions')
             .select('*')
             .eq('customer_id', customerId)
-            .order('created_at', { ascending: false });
+            .order('redeemed_at', { ascending: false });
 
         if (error) return [];
         return (data || []).map(this.mapToRedemption);
@@ -253,14 +222,14 @@ export class RewardsService {
     private mapToReward(data: Record<string, unknown>): Reward {
         return {
             id: data.id as number,
-            title: data.title as string,
+            title: data.name as string,
             description: data.description as string,
             pointsRequired: data.points_required as number,
             stock: data.stock as number,
             imageUrl: data.image_url as string,
-            isActive: data.is_active as boolean,
+            isActive: data.active as boolean,
             createdAt: new Date(data.created_at as string),
-            updatedAt: new Date(data.updated_at as string),
+            updatedAt: new Date(data.created_at as string), // ตาราง rewards ไม่มี updated_at
         };
     }
 
@@ -269,9 +238,9 @@ export class RewardsService {
             id: data.id as number,
             customerId: data.customer_id as number,
             rewardId: data.reward_id as number,
-            pointsUsed: data.points_used as number,
+            pointsUsed: data.points_spent as number,
             status: data.status as 'pending' | 'claimed' | 'cancelled',
-            createdAt: new Date(data.created_at as string),
+            createdAt: new Date(data.redeemed_at as string),
         };
     }
 }

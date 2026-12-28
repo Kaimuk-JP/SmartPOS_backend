@@ -7,6 +7,7 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { PaginationDto } from '../common/dto/pagination.dto';
 
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
+import { ShopOwns } from '../auth/guards/shop-owns.guard';
 
 @Controller('news')
 export class NewsController {
@@ -49,7 +50,7 @@ export class NewsController {
     }
 
     @Put(':id')
-    @UseGuards(JwtAuthGuard, RolesGuard)
+    @UseGuards(JwtAuthGuard, RolesGuard, ShopOwns('news'))
     @Roles('admin')
     async update(@Req() req, @Param('id') id: string, @Body() dto: UpdateNewsDto) {
         const news = await this.newsService.update(+id, dto, req.user.userId);
@@ -58,7 +59,7 @@ export class NewsController {
     }
 
     @Delete(':id')
-    @UseGuards(JwtAuthGuard, RolesGuard)
+    @UseGuards(JwtAuthGuard, RolesGuard, ShopOwns('news'))
     @Roles('admin')
     async delete(@Req() req, @Param('id') id: string) {
         if (!await this.newsService.delete(+id, req.user.userId)) throw new HttpException('News not found', HttpStatus.NOT_FOUND);

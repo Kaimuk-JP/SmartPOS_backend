@@ -2,6 +2,7 @@ import { Controller, Get, Post, Body, Param, Delete, HttpException, HttpStatus, 
 import { HeldBillsService } from './held-bills.service';
 import { CreateHeldBillDto } from './dto/held-bill.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { ShopOwns } from '../auth/guards/shop-owns.guard';
 
 @Controller('held-bills')
 @UseGuards(JwtAuthGuard)
@@ -19,6 +20,7 @@ export class HeldBillsController {
     }
 
     @Get(':id')
+    @UseGuards(ShopOwns('held_bills'))
     async findOne(@Param('id') id: string) {
         const bill = await this.heldBillsService.findOne(+id);
         if (!bill) throw new HttpException('Bill not found', HttpStatus.NOT_FOUND);
@@ -26,6 +28,7 @@ export class HeldBillsController {
     }
 
     @Delete(':id')
+    @UseGuards(ShopOwns('held_bills'))
     async delete(@Param('id') id: string) {
         const success = await this.heldBillsService.delete(+id);
         if (!success) throw new HttpException('Failed to delete', HttpStatus.INTERNAL_SERVER_ERROR);
