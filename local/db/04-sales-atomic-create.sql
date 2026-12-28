@@ -8,14 +8,15 @@
 --     ทำให้ประวัติสต็อกและแต้มลูกค้าไม่ถูกบันทึกเลย (error ถูกกลืน)
 --
 -- ไฟล์นี้รันซ้ำได้ (IF NOT EXISTS / CREATE OR REPLACE) ไม่ลบหรือแก้ข้อมูลเดิม
--- กฎคิดยอดต้องตรงกับ src/sales/sale-rules.ts (test ฐานข้อมูลเทียบผลให้)
+-- ยอดที่คิดได้ต้องตรงกับหน้าจอขาย (SmartPOS_frontend: app/sale/page.tsx, components/sale/PaymentModal.tsx)
+-- test ฐานข้อมูล (src/sales/sales.db.spec.ts) ตรวจตัวเลขของกฎแต่ละข้อ
 
 -- 1) ประวัติสต็อกผูกกับบิล (backend เดิมพยายามเขียนคอลัมน์นี้อยู่แล้วแต่ไม่มีในตาราง)
 ALTER TABLE public.stock_transactions
     ADD COLUMN IF NOT EXISTS sale_id BIGINT REFERENCES public.sales(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS stock_transactions_sale_id_idx ON public.stock_transactions (sale_id);
 
--- 2) กฎของร้าน (คู่กับ src/sales/sale-rules.ts)
+-- 2) กฎของร้าน
 
 -- 100 บาท = 1 แต้ม ปัดเศษทิ้ง
 CREATE OR REPLACE FUNCTION public.pos_points_earned(p_total NUMERIC)
@@ -123,6 +124,11 @@ BEGIN
         RAISE EXCEPTION 'ต้องเลือกสมาชิกก่อนใช้แต้ม' USING ERRCODE = 'SPINV';
     END IF;
 
+    -- บิลที่ไม่ใช่ completed ไม่ถูกนับในรายงาน จึงห้ามตัดสต็อก ให้แต้ม หรือนับคูปอง
+    IF v_status <> 'completed' THEN
+        RAISE EXCEPTION 'บันทึกได้เฉพาะบิลที่ขายเสร็จ (completed)' USING ERRCODE = 'SPINV';
+    END IF;
+
     IF v_client_total IS NULL THEN
         RAISE EXCEPTION 'ไม่มียอดสุทธิจากหน้าจอ' USING ERRCODE = 'SPINV';
     END IF;
@@ -220,6 +226,7 @@ BEGIN
     WHERE left(s.bill_number, length(v_bill_prefix)) = v_bill_prefix
       AND length(s.bill_number) = length(v_bill_prefix) + 4
       AND right(s.bill_number, 4) ~ '^[0-9]{4}$'
+      AND s.created_at >= now() - interval '2 days'   -- ส่วนหน้ามีวันที่อยู่แล้ว ช่วงนี้ให้ใช้ index created_at แทนการอ่านทั้งตาราง
     ORDER BY s.bill_number DESC
     LIMIT 1;
 

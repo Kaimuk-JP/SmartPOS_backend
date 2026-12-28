@@ -9,14 +9,6 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { Client, Pool, PoolClient } from 'pg';
-import {
-  computeSaleTotals,
-  couponDiscount,
-  pointsDiscount,
-  pointsEarned,
-  promotionLineDiscount,
-  PromotionRule,
-} from './sale-rules';
 
 const url = process.env.TEST_DATABASE_URL;
 const describeDb = url ? describe : describe.skip;
@@ -109,15 +101,10 @@ describeDb('pos_create_sale (PostgreSQL)', () => {
     items: Array<[number, number]>,
     extra: Record<string, unknown> = {},
   ) {
-    const lines = items.map(([id, q]) => ({
-      productId: id,
-      price: fx.prices[id],
-      quantity: q,
-    }));
-    const total = computeSaleTotals(
-      lines,
-      Number(extra.points_redeemed || 0),
-    ).total;
+    // สินค้าที่ใช้กับ helper นี้ไม่มีโปรโมชัน: ยอด = ราคารวม - ส่วนลดแต้ม (1000 แต้ม = 10 บาท)
+    const gross = items.reduce((s, [id, q]) => s + fx.prices[id] * q, 0);
+    const points = Number(extra.points_redeemed || 0);
+    const total = Math.round((gross - Math.floor(points / 1000) * 10) * 100) / 100;
     return {
       items: items.map(([product_id, quantity]) => ({ product_id, quantity })),
       staff_id: null,
@@ -265,7 +252,7 @@ describeDb('pos_create_sale (PostgreSQL)', () => {
     }
   });
 
-  it('ราคาและยอดคิดจากฐานข้อมูล ตรงกับกฎใน sale-rules.ts (โปรโมชัน แต้ม คูปอง)', async () => {
+  it('ราคาและยอดคิดจากฐานข้อมูล (โปรโมชัน แต้ม คูปอง)', async () => {
     const c = await connect();
     try {
       await c.query('BEGIN');
@@ -274,19 +261,9 @@ describeDb('pos_create_sale (PostgreSQL)', () => {
         [p, 3],
         [a, 1],
       ];
-      const promo: PromotionRule = {
-        id: 1,
-        discountType: 'percentage',
-        discountValue: 15,
-      };
-      const expected = computeSaleTotals(
-        [
-          { productId: p, price: fx.prices[p], quantity: 3, promotion: promo },
-          { productId: a, price: fx.prices[a], quantity: 1 },
-        ],
-        1000,
-        { discountType: 'percentage', discountValue: 10 },
-      );
+      // 33.35 x 3 = 100.05 ลด 15% = 15.0075, บวก 161.23 -> ราคารวม 261.28
+      // หักโปร 15.0075 และแต้ม 10 บาท = 236.2725, คูปอง 10% = 23.62725 -> 212.64525 ปัดเป็น 212.65
+      const expected = { subtotal: 261.28, total: 212.65, discount: 48.63, pointsEarned: 2 };
       const r = await createSale(
         c,
         sale(items, {
@@ -314,21 +291,33 @@ describeDb('pos_create_sale (PostgreSQL)', () => {
     }
   });
 
-  it('ฟังก์ชันกฎใน SQL ให้ผลเหมือน sale-rules.ts', async () => {
-    for (const total of [0, 99.99, 100, 406.61, 1999.99]) {
+  it('ฟังก์ชันกฎใน SQL: แต้ม โปรโมชัน คูปอง', async () => {
+    for (const [total, points] of [
+      [0, 0],
+      [99.99, 0],
+      [100, 1],
+      [406.61, 4],
+      [1999.99, 19],
+    ]) {
       expect(
         await scalar(`SELECT pos_points_earned($1::numeric)`, [total]),
-      ).toBe(pointsEarned(total));
+      ).toBe(points);
     }
-    for (const pts of [0, 999, 1000, 1500, 3000]) {
+    for (const [pts, baht] of [
+      [0, 0],
+      [999, 0],
+      [1000, 10],
+      [1500, 10],
+      [3000, 30],
+    ]) {
       expect(
         Number(await scalar(`SELECT pos_points_discount($1::int)`, [pts])),
-      ).toBe(pointsDiscount(pts));
+      ).toBe(baht);
     }
-    for (const [price, qty, type, value] of [
-      [33.35, 3, 'percentage', 15],
-      [100, 2, 'fixed_amount', 20],
-      [50, 1, 'fixed', 5],
+    for (const [price, qty, type, value, expected] of [
+      [33.35, 3, 'percentage', 15, 15.0075],
+      [100, 2, 'fixed_amount', 20, 40],
+      [50, 1, 'fixed', 5, 5],
     ] as const) {
       const sql = Number(
         await scalar(`SELECT pos_promotion_line_discount($1, $2, $3, $4)`, [
@@ -338,19 +327,12 @@ describeDb('pos_create_sale (PostgreSQL)', () => {
           value,
         ]),
       );
-      expect(sql).toBeCloseTo(
-        promotionLineDiscount(price, qty, {
-          id: 1,
-          discountType: type,
-          discountValue: value,
-        }),
-        6,
-      );
+      expect(sql).toBeCloseTo(expected, 6);
     }
-    for (const [amount, type, value] of [
-      [200, 'percentage', 10],
-      [200, 'percentage', 150],
-      [200, 'fixed_amount', 47],
+    for (const [amount, type, value, expected] of [
+      [200, 'percentage', 10, 20],
+      [200, 'percentage', 150, 200],
+      [200, 'fixed_amount', 47, 47],
     ] as const) {
       const sql = Number(
         await scalar(`SELECT pos_coupon_discount($1, $2, $3)`, [
@@ -359,10 +341,7 @@ describeDb('pos_create_sale (PostgreSQL)', () => {
           value,
         ]),
       );
-      expect(sql).toBeCloseTo(
-        couponDiscount(amount, { discountType: type, discountValue: value }),
-        6,
-      );
+      expect(sql).toBeCloseTo(expected, 6);
     }
   });
 
@@ -490,6 +469,25 @@ describeDb('pos_create_sale (PostgreSQL)', () => {
           ],
         }),
       ).rejects.toMatchObject({ code: 'SPPRD' });
+    } finally {
+      c.release();
+    }
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it('บิลที่ไม่ใช่ completed: ปฏิเสธ ไม่ตัดสต็อก ไม่ให้แต้ม', async () => {
+    const before = await snapshot();
+    const c = await connect();
+    try {
+      await expect(
+        createSale(
+          c,
+          sale([[fx.productIds[0], 1]], {
+            customer_id: fx.customerId,
+            status: 'cancelled',
+          }),
+        ),
+      ).rejects.toMatchObject({ code: 'SPINV' });
     } finally {
       c.release();
     }

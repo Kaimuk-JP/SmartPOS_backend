@@ -1,11 +1,30 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
-import { EventEmitter2 } from '@nestjs/event-emitter';
 import { SupabaseService } from '../supabase/supabase.service';
 import { CreateSaleDto, UpdateSaleDto } from './dto/sale.dto';
 import { Sale } from './interfaces/sale.interface';
 import { PaginationDto } from '../common/dto/pagination.dto';
-import { billPrefix } from './sale-rules';
-import { SALE_CREATED, SaleCreatedEvent } from './sale-events';
+import { StaffLogsService } from '../staff-logs/staff-logs.service';
+
+/**
+ * ส่วนหน้าของเลขบิล: อักษรย่อร้าน + วันเดือนปี พ.ศ. 2 หลัก เช่น "Meow Loan" วันที่ 26/12/2569 -> "ml261269"
+ * เลขลำดับ 4 หลักต่อท้ายให้ฐานข้อมูลออกเอง (ใน transaction เดียวกับการบันทึกบิล)
+ */
+function billPrefix(shopName: string | undefined, date: Date): string {
+    const day = date.getDate().toString().padStart(2, '0');
+    const month = (date.getMonth() + 1).toString().padStart(2, '0');
+    const yearBE = (date.getFullYear() + 543).toString().slice(-2);
+
+    let prefix = 'ss';
+    if (shopName) {
+        const parts = shopName.trim().split(/\s+/);
+        if (parts.length >= 2) {
+            prefix = (parts[0][0] + parts[1][0]).toLowerCase();
+        } else {
+            prefix = shopName.substring(0, 2).toLowerCase();
+        }
+    }
+    return `${prefix}${day}${month}${yearBE}`;
+}
 
 interface DbError {
     code?: string;
@@ -64,7 +83,7 @@ export function toSaleHttpException(error: DbError): HttpException {
 export class SalesService {
     constructor(
         private readonly supabaseService: SupabaseService,
-        private readonly eventEmitter: EventEmitter2,
+        private readonly staffLogsService: StaffLogsService,
     ) { }
 
     async findAll(
@@ -261,10 +280,12 @@ export class SalesService {
             );
         }
 
-        this.eventEmitter.emit(
-            SALE_CREATED,
-            new SaleCreatedEvent(result.id, result.billNumber, Number(result.total), dto.staffId),
-        );
+        // staff log ไม่ต้องรอ และถ้าพลาดก็ไม่กระทบบิลที่บันทึกแล้ว
+        if (dto.staffId) {
+            void this.staffLogsService
+                .createLog(dto.staffId, 'CREATE_SALE', { saleId: result.id, billNumber: result.billNumber, total: result.total })
+                .catch((err) => console.error(`staff log ของบิล ${result.billNumber} ไม่สำเร็จ:`, err));
+        }
 
         return result;
     }
