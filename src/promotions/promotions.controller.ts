@@ -71,7 +71,6 @@ export class PromotionsController {
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles('admin')
     create(@Body() body: any, @Req() req: any) {
-        console.log('Controller received body:', JSON.stringify(body, null, 2));
         return this.promotionsService.create(body, req.user.shopId);
     }
 

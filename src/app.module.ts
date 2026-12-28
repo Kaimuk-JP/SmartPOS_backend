@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { UploadsController } from './uploads/uploads.controller';
 import { SupabaseModule } from './supabase/supabase.module';
 import { CustomersModule } from './customers/customers.module';
 import { ProductsModule } from './products/products.module';
@@ -47,7 +48,7 @@ import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
     StaffModule,
     StaffLogsModule,
   ],
-  controllers: [AppController],
+  controllers: [AppController, UploadsController],
   providers: [
     AppService,
     {

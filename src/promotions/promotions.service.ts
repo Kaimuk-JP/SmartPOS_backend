@@ -113,7 +113,6 @@ export class PromotionsService {
     }
 
     async create(dto: CreatePromotionDto, shopId?: string): Promise<Promotion> {
-        console.log('Creating promotion with DTO:', JSON.stringify(dto, null, 2));
 
         const insertData: any = {
             name: dto.title,
@@ -130,10 +129,6 @@ export class PromotionsService {
             insertData.shop_id = shopId;
         }
 
-        console.log('Insert data:', JSON.stringify({
-            ...insertData,
-            image_url: insertData.image_url ? `[BASE64 LENGTH: ${insertData.image_url.length}]` : null
-        }, null, 2));
 
         const { data, error } = await this.supabaseService
             .getClient()
@@ -147,7 +142,6 @@ export class PromotionsService {
             throw error;
         }
 
-        console.log('Created promotion:', data);
         return this.mapToPromotion(data);
     }
 
@@ -162,7 +156,6 @@ export class PromotionsService {
         if (dto.end_date !== undefined) updateData.end_date = dto.end_date;
         if (dto.is_active !== undefined) updateData.is_active = dto.is_active;
 
-        console.log(`Updating promotion ${id} with:`, updateData);
 
         const { data, error } = await this.supabaseService
             .getClient()

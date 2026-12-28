@@ -68,8 +68,11 @@ CORS_ORIGINS=https://pos.bittern-komodo.ts.net   # ไม่บังคับ �
 3. `local/db/02-lock-anon.sql` ปิดสิทธิ์ผู้ใช้ที่ยังไม่ล็อกอิน ให้อ่านได้เฉพาะข้อมูลที่หน้าเว็บใช้ตรงๆ
 4. `local/db/03-held-bills-shop-id.sql` เพิ่มคอลัมน์ `shop_id` ของบิลที่พัก
 5. `local/db/04-sales-atomic-create.sql` ฟังก์ชัน `pos_create_sale` บันทึกบิลขายทั้งก้อนใน transaction เดียว (backend ต้องมีฟังก์ชันนี้ ไม่งั้นขายไม่ได้) และเพิ่มคอลัมน์ `sale_id` ของประวัติสต็อก
+6. `local/db/05-reward-redeem.sql` ฟังก์ชัน `pos_redeem_reward` แลกของรางวัล (ตัดแต้ม ตัดสต็อก บันทึกประวัติ) ในธุรกรรมเดียว
+7. `local/db/06-add-stock.sql` ฟังก์ชัน `pos_add_stock` เติมสต็อกโดยไม่ทับยอดที่บิลตัดไป
 
-ถ้าจะใช้ PostgreSQL ของตัวเองหรือ Supabase: สร้าง role 4 ตัวตามข้อ 1 (Supabase มีให้แล้ว) แล้วรันไฟล์ข้อ 2-5 ด้วย `psql` ส่วน `reset_database.sql` ล้างข้อมูลทั้งหมด ใช้เฉพาะตอนพัฒนา
+ถ้าจะใช้ PostgreSQL ของตัวเองหรือ Supabase: สร้าง role 4 ตัวตามข้อ 1 (Supabase มีให้แล้ว) แล้วรันไฟล์ข้อ 2-7 ด้วย `psql`
+ฐานข้อมูลที่มีอยู่แล้ว (เช่นบนมือถือ) ไม่ได้รันไฟล์ใหม่ให้เอง ต้องรันไฟล์ที่เพิ่มมาด้วย `psql` ก่อน deploy backend ที่ใช้มัน
 `additional_seed_data.sql` คือข้อมูลตัวอย่างเพิ่มเติม (ไม่บังคับ)
 
 ## คำสั่งที่ใช้บ่อย

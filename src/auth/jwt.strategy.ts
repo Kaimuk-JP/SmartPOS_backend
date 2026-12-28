@@ -9,11 +9,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     constructor(private configService: ConfigService) {
         super({
             jwtFromRequest: ExtractJwt.fromExtractors([
-                (request: any) => {
-                    const token = request?.cookies?.access_token;
-                    if (!token) console.log('JwtStrategy: No access_token cookie found in request to', request.url);
-                    return token;
-                },
+                (request: any) => request?.cookies?.access_token,
                 ExtractJwt.fromAuthHeaderAsBearerToken(), // Fallback
             ]),
             ignoreExpiration: false,

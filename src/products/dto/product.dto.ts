@@ -1,4 +1,4 @@
-import { IsString, IsNumber, IsOptional } from 'class-validator';
+import { IsString, IsNumber, IsOptional, IsInt, Min } from 'class-validator';
 
 export class CreateProductDto {
     @IsString()
@@ -57,4 +57,10 @@ export class UpdateProductDto {
     @IsOptional()
     @IsString()
     barcode?: string;
+}
+
+export class AddStockDto {
+    @IsInt()
+    @Min(1)
+    qty: number;
 }

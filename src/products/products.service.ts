@@ -12,23 +12,6 @@ export class ProductsService {
         private readonly staffLogsService: StaffLogsService
     ) { }
 
-    async findAll(shopId?: string): Promise<Product[]> {
-        let query = this.supabaseService
-            .getClient()
-            .from('products')
-            .select('*, category:categories(id, name)')
-            .order('name', { ascending: true });
-
-        if (shopId) {
-            query = query.eq('shop_id', shopId);
-        }
-
-        const { data, error } = await query;
-
-        if (error) return [];
-        return data.map(this.mapToProduct);
-    }
-
     async findPaginated(
         paginationDto: PaginationDto,
         search?: string,
@@ -46,7 +29,9 @@ export class ProductsService {
             .select('*, category:categories(id, name)', { count: 'exact' });
 
         if (search) {
-            query = query.or(`name.ilike.%${search}%,barcode.ilike.%${search}%`);
+            // ตัด , ( ) ออก ไม่ให้คำค้นแทรกเงื่อนไขเพิ่มใน or() ของ PostgREST
+            const term = search.replace(/[,()]/g, '');
+            query = query.or(`name.ilike.%${term}%,barcode.ilike.%${term}%`);
         }
 
         if (categoryId) {
@@ -97,24 +82,6 @@ export class ProductsService {
 
         if (error) return null;
         return this.mapToProduct(data);
-    }
-
-    async findByCategoryId(categoryId: number, shopId?: string): Promise<Product[]> {
-        let query = this.supabaseService
-            .getClient()
-            .from('products')
-            .select('*, category:categories(id, name)')
-            .eq('category_id', categoryId)
-            .order('name', { ascending: true });
-
-        if (shopId) {
-            query = query.eq('shop_id', shopId);
-        }
-
-        const { data, error } = await query;
-
-        if (error) return [];
-        return data.map(this.mapToProduct);
     }
 
     async findByBarcode(barcode: string, shopId?: string): Promise<Product | null> {
@@ -204,19 +171,6 @@ export class ProductsService {
         return this.mapToProduct(data);
     }
 
-    async updateStock(id: number, quantity: number): Promise<Product | null> {
-        const { data, error } = await this.supabaseService
-            .getClient()
-            .from('products')
-            .update({ stock: quantity })
-            .eq('id', id)
-            .select()
-            .single();
-
-        if (error) return null;
-        return this.mapToProduct(data);
-    }
-
     async delete(id: number, userId?: number): Promise<boolean> {
         // 1. Get product info and images before delete
         const { data: product } = await this.supabaseService.getClient()
@@ -283,23 +237,6 @@ export class ProductsService {
             console.error('Failed to delete images from storage:', e);
             // Don't throw, just log. Deleting the product is the main goal.
         }
-    }
-
-    async search(query: string, shopId?: string): Promise<Product[]> {
-        let q = this.supabaseService
-            .getClient()
-            .from('products')
-            .select('*, category:categories(id, name)')
-            .or(`name.ilike.%${query}%,barcode.ilike.%${query}%`);
-
-        if (shopId) {
-            q = q.eq('shop_id', shopId);
-        }
-
-        const { data, error } = await q.order('name', { ascending: true });
-
-        if (error) return [];
-        return data.map(this.mapToProduct);
     }
 
     async addImage(productId: number, url: string, isMain: boolean = false): Promise<any> {
@@ -373,49 +310,21 @@ export class ProductsService {
         };
     }
 
-    async addStock(id: number, qty: number, userId?: number): Promise<Product> {
-        const client = this.supabaseService.getClient();
-
-        // 1. Get current stock
-        const { data: product, error: findError } = await client
-            .from('products')
-            .select('name, stock')
-            .eq('id', id)
-            .single();
-
-        if (findError || !product) throw new Error('Product not found');
-
-        const newStock = (product.stock || 0) + qty;
-
-        // 2. Update product stock
-        const { data, error } = await client
-            .from('products')
-            .update({ stock: newStock })
-            .eq('id', id)
-            .select()
-            .single();
-
+    async addStock(id: number, qty: number, shopId: string, userId?: number): Promise<Product> {
+        // บวกสต็อกและบันทึกประวัติในคำสั่งเดียว (local/db/06-add-stock.sql) ไม่ทับยอดที่บิลเพิ่งตัด
+        const { data, error } = await this.supabaseService.getClient().rpc('pos_add_stock', {
+            p_product_id: id,
+            p_qty: qty,
+            p_shop_id: shopId,
+        });
         if (error) throw error;
 
-        // 3. Log transaction
-        try {
-            await client.from('stock_transactions').insert([{
-                product_id: id,
-                qty: qty,
-                type: 'IN',
-                reason: 'Manual Add',
-            }]);
-        } catch (e) {
-            console.warn('Failed to log stock transaction:', e);
-        }
-
-        // 4. Log staff action
         if (userId) {
             await this.staffLogsService.createLog(userId, 'ADD_STOCK', {
                 productId: id,
-                productName: product.name,
+                productName: data.name,
                 addedQty: qty,
-                newTotalStock: newStock
+                newTotalStock: data.stock
             });
         }
 

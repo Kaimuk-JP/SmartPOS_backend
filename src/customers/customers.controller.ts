@@ -23,10 +23,14 @@ import { ShopOwns } from '../auth/guards/shop-owns.guard';
 import { signMemberToken } from '../auth/member-token';
 import { Throttle } from '@nestjs/throttler';
 import { PaginationDto } from '../common/dto/pagination.dto';
+import { StaffLogsService } from '../staff-logs/staff-logs.service';
 
 @Controller('customers')
 export class CustomersController {
-    constructor(private readonly customersService: CustomersService) { }
+    constructor(
+        private readonly customersService: CustomersService,
+        private readonly staffLogsService: StaffLogsService,
+    ) { }
 
     @Get()
     @UseGuards(JwtAuthGuard) // Strict checking for list
@@ -92,10 +96,27 @@ export class CustomersController {
 
     @Put(':id')
     @UseGuards(JwtAuthGuard, ShopOwns('customers'))
-    async update(@Param('id') id: string, @Body() updateCustomerDto: UpdateCustomerDto) {
+    async update(@Param('id') id: string, @Body() updateCustomerDto: UpdateCustomerDto, @Req() req) {
+        // แต้มแลกเป็นของได้ จึงให้เฉพาะแอดมินเปลี่ยน และเก็บประวัติไว้
+        // ฟอร์มแก้ลูกค้าส่งแต้มเดิมมาด้วยเสมอ จึงนับเฉพาะเมื่อค่าเปลี่ยนจริง
+        let settingPoints = false;
+        if (updateCustomerDto.points !== undefined) {
+            const current = await this.customersService.findOne(+id);
+            settingPoints = current?.points !== updateCustomerDto.points;
+            if (!settingPoints) delete updateCustomerDto.points;
+        }
+        if (settingPoints && req.user.role !== 'admin') {
+            throw new HttpException('แก้แต้มลูกค้าได้เฉพาะแอดมิน', HttpStatus.FORBIDDEN);
+        }
         const customer = await this.customersService.update(+id, updateCustomerDto);
         if (!customer) {
             throw new HttpException('Customer not found', HttpStatus.NOT_FOUND);
+        }
+        if (settingPoints) {
+            await this.staffLogsService.createLog(req.user.userId, 'SET_CUSTOMER_POINTS', {
+                customerId: +id,
+                points: updateCustomerDto.points,
+            });
         }
         return customer;
     }

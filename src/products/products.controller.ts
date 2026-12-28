@@ -12,7 +12,7 @@ import {
     HttpStatus,
 } from '@nestjs/common';
 import { ProductsService } from './products.service';
-import { CreateProductDto, UpdateProductDto } from './dto/product.dto';
+import { AddStockDto, CreateProductDto, UpdateProductDto } from './dto/product.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { Req, UseGuards } from '@nestjs/common';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -117,8 +117,8 @@ export class ProductsController {
     @Put(':id')
     @UseGuards(JwtAuthGuard, RolesGuard, ShopOwns('products'))
     @Roles('admin', 'staff')
-    update(@Req() req, @Param('id') id: string, @Body() updateProductDto: UpdateProductDto) {
-        const product = this.productsService.update(+id, updateProductDto, req.user.userId);
+    async update(@Req() req, @Param('id') id: string, @Body() updateProductDto: UpdateProductDto) {
+        const product = await this.productsService.update(+id, updateProductDto, req.user.userId);
         if (!product) {
             throw new HttpException('Product not found', HttpStatus.NOT_FOUND);
         }
@@ -128,10 +128,11 @@ export class ProductsController {
     @Delete(':id')
     @UseGuards(JwtAuthGuard, RolesGuard, ShopOwns('products'))
     @Roles('admin')
-    delete(@Req() req, @Param('id') id: string) {
-        const success = this.productsService.delete(+id, req.user.userId);
+    async delete(@Req() req, @Param('id') id: string) {
+        const success = await this.productsService.delete(+id, req.user.userId);
         if (!success) {
-            throw new HttpException('Product not found', HttpStatus.NOT_FOUND);
+            // ลบไม่ได้ส่วนใหญ่เพราะสินค้าถูกอ้างในบิลเก่าแล้ว
+            throw new HttpException('ลบสินค้าไม่สำเร็จ สินค้านี้อาจถูกใช้ในบิลแล้ว ให้ปิดการขายแทน', HttpStatus.CONFLICT);
         }
         return { message: 'Product deleted successfully' };
     }
@@ -167,8 +168,8 @@ export class ProductsController {
     @Post(':id/stock')
     @UseGuards(JwtAuthGuard, RolesGuard, ShopOwns('products'))
     @Roles('admin', 'staff')
-    addStock(@Req() req, @Param('id') id: string, @Body() body: { qty: number }) {
-        return this.productsService.addStock(+id, body.qty, req.user.userId);
+    addStock(@Req() req, @Param('id') id: string, @Body() body: AddStockDto) {
+        return this.productsService.addStock(+id, body.qty, req.user.shopId, req.user.userId);
     }
 
     @Get(':id/stock/history')

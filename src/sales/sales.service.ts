@@ -201,23 +201,6 @@ export class SalesService {
         return (data || []).map(item => this.mapToSale(item));
     }
 
-    async findByStatus(status: string, shopId?: string): Promise<Sale[]> {
-        let query = this.supabaseService
-            .getClient()
-            .from('sales')
-            .select('*, sale_items(*), staff:admins!inner(shop_id)')
-            .eq('status', status);
-
-        if (shopId) {
-            query = query.eq('staff.shop_id', shopId);
-        }
-
-        const { data, error } = await query.order('created_at', { ascending: false });
-
-        if (error) return [];
-        return (data || []).map(item => this.mapToSale(item));
-    }
-
     async getTodaySales(shopId?: string): Promise<Sale[]> {
         const today = new Date();
         today.setHours(0, 0, 0, 0);
@@ -360,10 +343,6 @@ export class SalesService {
         return !error;
     }
 
-    async findHeldBills(): Promise<Sale[]> {
-        return this.findByStatus('held');
-    }
-
     async getSummary(shopId?: string): Promise<{ totalSales: number; totalAmount: number; todaySales: number; todayAmount: number }> {
         const client = this.supabaseService.getClient();
         const today = new Date();
@@ -468,18 +447,10 @@ export class SalesService {
 
         if (error) throw error;
 
-        // Total Lifetime Sales
-        let totalSalesQuery = client
-            .from('sales')
-            .select('total, staff:admins!inner(shop_id)', { count: 'exact' })
-            .eq('status', 'completed');
-
-        if (shopId) {
-            totalSalesQuery = totalSalesQuery.eq('staff.shop_id', shopId);
-        }
-
-        const { count: totalBillCount, data: totalSalesAgg } = await totalSalesQuery;
-        const totalSalesAmount = totalSalesAgg?.reduce((sum, s) => sum + (Number(s.total) || 0), 0) || 0;
+        // ยอด ต้นทุน และจำนวนบิลของการ์ดสรุป คิดช่วงเดียวกับกราฟ (เดือนหรือปีที่เลือก)
+        // เดิมเอายอดตลอดกาลลบต้นทุนช่วงนี้ กำไรจึงเกินจริง และต้องดึงทุกบิลที่เคยขาย
+        let totalSalesAmount = 0;
+        let totalBillCount = 0;
 
         // 4. In-Memory Processing
         let todayAmount = 0;
@@ -509,6 +480,11 @@ export class SalesService {
             const isToday = saleDate >= today;
             const isYesterday = saleDate >= yesterday && saleDate < today;
             const isLast30Days = saleDate >= last30Days;
+            const inPeriod = saleDate >= startDate && saleDate <= endDate;
+            if (inPeriod) {
+                totalSalesAmount += saleTotal;
+                totalBillCount++;
+            }
 
             // Header Stats & Today/Yesterday
             if (isToday) {
@@ -549,7 +525,7 @@ export class SalesService {
 
                 if (isToday) todayCost += itemsCost;
                 if (isYesterday) yesterdayCost += itemsCost;
-                totalCostAmount += itemsCost; // This should technically be for the last 30 days if following original logic, but here we cover the fetched period
+                if (inPeriod) totalCostAmount += itemsCost;
 
                 // Chart aggregation
                 if (bucketKey) {
@@ -593,7 +569,7 @@ export class SalesService {
                 totalSales: totalSalesAmount,
                 totalProfit: totalSalesAmount - totalCostAmount,
                 totalCost: totalCostAmount,
-                billCount: totalBillCount || 0
+                billCount: totalBillCount
             },
             todaySales: {
                 date: today,

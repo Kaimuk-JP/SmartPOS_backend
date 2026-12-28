@@ -48,14 +48,14 @@ export class CustomersService {
             .getClient()
             .from('customers')
             .select('*', { count: 'exact' })
-            .or(`name.ilike.%${query}%,phone.ilike.%${query}%`);
+            .or(`name.ilike.%${query.replace(/[,()]/g, '')}%,phone.ilike.%${query.replace(/[,()]/g, '')}%`)
+            .limit(50); // ค้นด้วยตัวเลขตัวเดียวจะได้ลูกค้าเกือบทุกคน
 
         if (shopId) {
             dbQuery = dbQuery.eq('shop_id', shopId);
         }
 
         const { data, error, count } = await dbQuery.order('created_at', { ascending: false });
-        console.log(`[CustomersService] Search found: ${count} items`);
 
         if (error) return { data: [], total: 0 };
         return {
@@ -97,7 +97,6 @@ export class CustomersService {
     }
 
     async create(createCustomerDto: CreateCustomerDto, shopId?: string): Promise<Customer> {
-        console.log(`[CustomersService] Creating customer '${createCustomerDto.name}' for shopId: ${shopId}`);
         const insertData: any = {
             name: createCustomerDto.name,
             phone: createCustomerDto.phone,
