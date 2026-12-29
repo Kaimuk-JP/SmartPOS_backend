@@ -10,7 +10,7 @@ export class HeldBillsService {
         let query = this.supabaseService
             .getClient()
             .from('held_bills')
-            .select('*, held_bill_items(*)')
+            .select('*, held_bill_items(*), customers(*)')   // หน้าขายต้องได้ชื่อและแต้มของสมาชิกตอนเรียกบิลคืน
             .order('created_at', { ascending: false });
 
         if (shopId) {
@@ -59,7 +59,11 @@ export class HeldBillsService {
             .from('held_bill_items')
             .insert(items);
 
-        if (itemsError) throw itemsError;
+        if (itemsError) {
+            // ไม่ทิ้งหัวบิลที่ไม่มีรายการไว้ในรายการบิลพัก
+            await client.from('held_bills').delete().eq('id', bill.id);
+            throw itemsError;
+        }
 
         return this.findOne(bill.id);
     }
@@ -68,7 +72,7 @@ export class HeldBillsService {
         const { data, error } = await this.supabaseService
             .getClient()
             .from('held_bills')
-            .select('*, held_bill_items(*)')
+            .select('*, held_bill_items(*), customers(*)')
             .eq('id', id)
             .single();
 

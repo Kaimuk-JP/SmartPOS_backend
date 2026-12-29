@@ -2,6 +2,8 @@ import { Controller, Get, Put, Body, UseGuards, HttpException, HttpStatus, Req }
 import { SettingsService } from './settings.service';
 import { UpdateSettingsDto } from './dto/update-settings.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
 
 @Controller('settings')
 export class SettingsController {
@@ -13,7 +15,9 @@ export class SettingsController {
         return await this.settingsService.getSettings(req.user.shopId);
     }
 
-    @UseGuards(JwtAuthGuard)
+    // เฉพาะแอดมิน: เลขพร้อมเพย์อยู่ในนี้ ถ้าพนักงานแก้ได้ เงินจาก QR จะเข้าบัญชีพนักงาน
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles('admin')
     @Put()
     async updateSettings(@Body() dto: UpdateSettingsDto, @Req() req) {
         try {

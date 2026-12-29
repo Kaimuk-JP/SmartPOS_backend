@@ -9,6 +9,11 @@ export class HttpExceptionFilter implements ExceptionFilter {
         const response = ctx.getResponse<Response>();
         const request = ctx.getRequest<Request>();
 
+        // filter นี้แทนตัวเดิมของ Nest ซึ่งพิมพ์ error ที่ไม่คาดคิดลง log ไม่พิมพ์เองจะไม่มีร่องรอยใน pm2 เลย
+        if (!(exception instanceof HttpException)) {
+            console.error(`${request.method} ${request.url} failed:`, exception);
+        }
+
         const status =
             exception instanceof HttpException
                 ? exception.getStatus()

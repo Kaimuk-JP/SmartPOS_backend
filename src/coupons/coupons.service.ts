@@ -51,25 +51,6 @@ export class CouponsService {
         };
     }
 
-    async findAll(shopId?: string): Promise<Coupon[]> {
-        let query = this.supabaseService
-            .getClient()
-            .from('coupons')
-            .select('*')
-            .order('created_at', { ascending: false });
-
-        if (shopId) {
-            query = query.eq('shop_id', shopId);
-        }
-
-        const { data, error } = await query;
-
-        if (error) {
-            return [];
-        }
-        return (data || []).map(item => this.mapToCoupon(item));
-    }
-
     async findOne(id: number): Promise<Coupon | null> {
         const { data, error } = await this.supabaseService
             .getClient()
@@ -188,19 +169,6 @@ export class CouponsService {
         if (coupon.discountType === 'percentage') discount = Math.min(discount, dto.purchaseAmount); // Cap at purchase amount? No, usually cap at limit but logic not here.
 
         return { valid: true, discount, message: 'ใช้คูปองสำเร็จ' };
-    }
-
-    async useCoupon(code: string, shopId?: string): Promise<boolean> {
-        const coupon = await this.findByCode(code, shopId);
-        if (!coupon) return false;
-
-        const { error } = await this.supabaseService
-            .getClient()
-            .from('coupons')
-            .update({ current_usage: coupon.usedCount + 1 }) // Mapped to current_usage
-            .eq('id', coupon.id);
-
-        return !error;
     }
 
     private mapToCoupon(data: Record<string, unknown>): Coupon {

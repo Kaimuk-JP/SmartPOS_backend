@@ -1,10 +1,18 @@
-import cluster from 'cluster';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
+import { UPLOAD_DIR } from './uploads/uploads.controller';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+
+  // รูปที่อัปโหลด: nginx บนมือถือส่ง /api/ มาที่ backend อยู่แล้ว จึงเสิร์ฟจากที่นี่ได้เลย
+  app.useStaticAssets(UPLOAD_DIR, {
+    prefix: '/api/uploads/',
+    maxAge: '30d',
+    setHeaders: (res) => res.setHeader('X-Content-Type-Options', 'nosniff'),
+  });
 
   // อยู่หลัง nginx บนเครื่องเดียวกัน: เชื่อ X-Forwarded-For จาก loopback เท่านั้น เพื่อให้ req.ip เป็น IP จริงของผู้ใช้
   // (ไม่งั้นทุกคนมี IP เป็น 127.0.0.1 และใช้โควตา Throttler ร่วมกัน)
@@ -25,8 +33,8 @@ async function bootstrap() {
         ...(process.env.CORS_ORIGINS ?? '').split(',').map((o) => o.trim()).filter(Boolean),
       ];
 
+      // ห้ามเปิดทั้ง *.vercel.app: ใครก็ deploy หน้าเว็บที่นั่นแล้วเรียก API ด้วย cookie ของพนักงานได้
       const isAllowed = allowedOrigins.includes(origin) ||
-        origin.endsWith('.vercel.app') ||
         /^http:\/\/localhost:\d+$/.test(origin);
 
       if (isAllowed) {

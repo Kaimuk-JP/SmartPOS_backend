@@ -13,6 +13,7 @@ export class CartService {
             .from('active_carts')
             .select(`
                 *,
+                customers (*),
                 active_cart_items (
                     id,
                     product_id,

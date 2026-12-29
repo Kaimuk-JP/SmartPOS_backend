@@ -19,13 +19,18 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
 import { StaffOrMemberGuard } from '../auth/guards/staff-or-member.guard';
+import { ShopOwns } from '../auth/guards/shop-owns.guard';
 import { signMemberToken } from '../auth/member-token';
 import { Throttle } from '@nestjs/throttler';
 import { PaginationDto } from '../common/dto/pagination.dto';
+import { StaffLogsService } from '../staff-logs/staff-logs.service';
 
 @Controller('customers')
 export class CustomersController {
-    constructor(private readonly customersService: CustomersService) { }
+    constructor(
+        private readonly customersService: CustomersService,
+        private readonly staffLogsService: StaffLogsService,
+    ) { }
 
     @Get()
     @UseGuards(JwtAuthGuard) // Strict checking for list
@@ -45,7 +50,7 @@ export class CustomersController {
     }
 
     @Get(':id')
-    @UseGuards(StaffOrMemberGuard)   // พนักงาน หรือสมาชิกที่ดูข้อมูลตัวเอง
+    @UseGuards(StaffOrMemberGuard, ShopOwns('customers'))   // พนักงาน หรือสมาชิกที่ดูข้อมูลตัวเอง
     async findOne(@Param('id') id: string) {
         // ... (unchanged)
         const customer = await this.customersService.findOne(+id);
@@ -55,9 +60,8 @@ export class CustomersController {
 
     @Get('phone/:phone')
     @UseGuards(JwtAuthGuard)   // เฉพาะพนักงาน (ค้นลูกค้าจากเบอร์)
-    async findByPhone(@Param('phone') phone: string) {
-        // ... (unchanged)
-        const customer = await this.customersService.findByPhone(phone);
+    async findByPhone(@Param('phone') phone: string, @Req() req) {
+        const customer = await this.customersService.findByPhone(phone, req.user.shopId);
         if (!customer) throw new HttpException('Customer not found', HttpStatus.NOT_FOUND);
         return customer;
     }
@@ -91,17 +95,34 @@ export class CustomersController {
     }
 
     @Put(':id')
-    @UseGuards(JwtAuthGuard)
-    async update(@Param('id') id: string, @Body() updateCustomerDto: UpdateCustomerDto) {
+    @UseGuards(JwtAuthGuard, ShopOwns('customers'))
+    async update(@Param('id') id: string, @Body() updateCustomerDto: UpdateCustomerDto, @Req() req) {
+        // แต้มแลกเป็นของได้ จึงให้เฉพาะแอดมินเปลี่ยน และเก็บประวัติไว้
+        // ฟอร์มแก้ลูกค้าส่งแต้มเดิมมาด้วยเสมอ จึงนับเฉพาะเมื่อค่าเปลี่ยนจริง
+        let settingPoints = false;
+        if (updateCustomerDto.points !== undefined) {
+            const current = await this.customersService.findOne(+id);
+            settingPoints = current?.points !== updateCustomerDto.points;
+            if (!settingPoints) delete updateCustomerDto.points;
+        }
+        if (settingPoints && req.user.role !== 'admin') {
+            throw new HttpException('แก้แต้มลูกค้าได้เฉพาะแอดมิน', HttpStatus.FORBIDDEN);
+        }
         const customer = await this.customersService.update(+id, updateCustomerDto);
         if (!customer) {
             throw new HttpException('Customer not found', HttpStatus.NOT_FOUND);
+        }
+        if (settingPoints) {
+            await this.staffLogsService.createLog(req.user.userId, 'SET_CUSTOMER_POINTS', {
+                customerId: +id,
+                points: updateCustomerDto.points,
+            });
         }
         return customer;
     }
 
     @Delete(':id')
-    @UseGuards(JwtAuthGuard, RolesGuard)
+    @UseGuards(JwtAuthGuard, RolesGuard, ShopOwns('customers'))
     @Roles('admin')
     async delete(@Param('id') id: string) {
         const success = await this.customersService.delete(+id);

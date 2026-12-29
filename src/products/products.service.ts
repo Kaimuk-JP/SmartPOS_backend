@@ -1,9 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import { SupabaseService } from '../supabase/supabase.service';
 import { CreateProductDto, UpdateProductDto } from './dto/product.dto';
 import { Product } from './interfaces/product.interface';
 import { StaffLogsService } from '../staff-logs/staff-logs.service';
 import { PaginationDto } from '../common/dto/pagination.dto';
+import { unlink } from 'fs/promises';
+import { join } from 'path';
+import { UPLOAD_DIR } from '../uploads/uploads.controller';
 
 @Injectable()
 export class ProductsService {
@@ -11,23 +14,6 @@ export class ProductsService {
         private readonly supabaseService: SupabaseService,
         private readonly staffLogsService: StaffLogsService
     ) { }
-
-    async findAll(shopId?: string): Promise<Product[]> {
-        let query = this.supabaseService
-            .getClient()
-            .from('products')
-            .select('*, category:categories(id, name)')
-            .order('name', { ascending: true });
-
-        if (shopId) {
-            query = query.eq('shop_id', shopId);
-        }
-
-        const { data, error } = await query;
-
-        if (error) return [];
-        return data.map(this.mapToProduct);
-    }
 
     async findPaginated(
         paginationDto: PaginationDto,
@@ -46,7 +32,9 @@ export class ProductsService {
             .select('*, category:categories(id, name)', { count: 'exact' });
 
         if (search) {
-            query = query.or(`name.ilike.%${search}%,barcode.ilike.%${search}%`);
+            // ตัด , ( ) ออก ไม่ให้คำค้นแทรกเงื่อนไขเพิ่มใน or() ของ PostgREST
+            const term = search.replace(/[,()]/g, '');
+            query = query.or(`name.ilike.%${term}%,barcode.ilike.%${term}%`);
         }
 
         if (categoryId) {
@@ -72,7 +60,8 @@ export class ProductsService {
 
         if (error) {
             console.error('Error in findPaginated:', error);
-            return { data: [], total: 0, limit, offset, nextPage: null };
+            // ตอบ error ไม่ใช่ "ไม่มีสินค้า" ไม่งั้นรายงานที่วนโหลดทีละหน้าจะหยุดกลางทางโดยไม่มีใครรู้
+            throw new InternalServerErrorException('โหลดสินค้าไม่สำเร็จ');
         }
 
         const total = count || 0;
@@ -94,41 +83,6 @@ export class ProductsService {
             .select('*, category:categories(id, name)')
             .eq('id', id)
             .single();
-
-        if (error) return null;
-        return this.mapToProduct(data);
-    }
-
-    async findByCategoryId(categoryId: number, shopId?: string): Promise<Product[]> {
-        let query = this.supabaseService
-            .getClient()
-            .from('products')
-            .select('*, category:categories(id, name)')
-            .eq('category_id', categoryId)
-            .order('name', { ascending: true });
-
-        if (shopId) {
-            query = query.eq('shop_id', shopId);
-        }
-
-        const { data, error } = await query;
-
-        if (error) return [];
-        return data.map(this.mapToProduct);
-    }
-
-    async findByBarcode(barcode: string, shopId?: string): Promise<Product | null> {
-        let query = this.supabaseService
-            .getClient()
-            .from('products')
-            .select('*, category:categories(id, name)')
-            .eq('barcode', barcode);
-
-        if (shopId) {
-            query = query.eq('shop_id', shopId);
-        }
-
-        const { data, error } = await query.single();
 
         if (error) return null;
         return this.mapToProduct(data);
@@ -204,19 +158,6 @@ export class ProductsService {
         return this.mapToProduct(data);
     }
 
-    async updateStock(id: number, quantity: number): Promise<Product | null> {
-        const { data, error } = await this.supabaseService
-            .getClient()
-            .from('products')
-            .update({ stock: quantity })
-            .eq('id', id)
-            .select()
-            .single();
-
-        if (error) return null;
-        return this.mapToProduct(data);
-    }
-
     async delete(id: number, userId?: number): Promise<boolean> {
         // 1. Get product info and images before delete
         const { data: product } = await this.supabaseService.getClient()
@@ -283,23 +224,25 @@ export class ProductsService {
             console.error('Failed to delete images from storage:', e);
             // Don't throw, just log. Deleting the product is the main goal.
         }
+        await this.deleteLocalUploads(urls);
     }
 
-    async search(query: string, shopId?: string): Promise<Product[]> {
-        let q = this.supabaseService
-            .getClient()
-            .from('products')
-            .select('*, category:categories(id, name)')
-            .or(`name.ilike.%${query}%,barcode.ilike.%${query}%`);
-
-        if (shopId) {
-            q = q.eq('shop_id', shopId);
+    // ลบไฟล์ที่อัปโหลดไว้ในเครื่อง (/api/uploads/...) เมื่อไม่มีสินค้าหรือรูปสินค้าไหนอ้างถึงแล้ว
+    // เช็กก่อนเพราะรูปหลักของสินค้า (products.image_url) ใช้ URL เดียวกับแถวใน product_images
+    // shortcut: ยังเหลือไฟล์ค้างเมื่อเปลี่ยนรูปหลักในฟอร์มแก้สินค้า ลบข่าว หรือเลือกรูปแล้วปิดฟอร์มโดยไม่บันทึก
+    // (ไฟล์ละไม่เกิน 5MB) ถ้า ~/pos/uploads โตจนกินที่ ให้เขียนสคริปต์ลบไฟล์ที่ไม่มีแถวไหนอ้างถึง
+    private async deleteLocalUploads(urls: string[]) {
+        const client = this.supabaseService.getClient();
+        for (const url of urls) {
+            const name = url.split('/api/uploads/')[1];
+            if (!name || !/^[\w-]+\.(jpg|png|webp|gif)$/.test(name)) continue; // ชื่อที่ backend ตั้งเองเท่านั้น กันหลุดออกนอกโฟลเดอร์
+            const [products, images] = await Promise.all([
+                client.from('products').select('id', { count: 'exact', head: true }).eq('image_url', url),
+                client.from('product_images').select('id', { count: 'exact', head: true }).eq('url', url),
+            ]);
+            if (products.error || images.error || (products.count || 0) + (images.count || 0) > 0) continue;
+            await unlink(join(UPLOAD_DIR, name)).catch(() => { /* ไฟล์หายไปแล้วก็ไม่เป็นไร */ });
         }
-
-        const { data, error } = await q.order('name', { ascending: true });
-
-        if (error) return [];
-        return data.map(this.mapToProduct);
     }
 
     async addImage(productId: number, url: string, isMain: boolean = false): Promise<any> {
@@ -324,7 +267,9 @@ export class ProductsService {
 
     async removeImage(imageId: number): Promise<boolean> {
         const client = this.supabaseService.getClient();
+        const { data: img } = await client.from('product_images').select('url').eq('id', imageId).maybeSingle();
         const { error } = await client.from('product_images').delete().eq('id', imageId);
+        if (!error && img?.url) await this.deleteLocalUploads([img.url]);
         return !error;
     }
 
@@ -373,49 +318,21 @@ export class ProductsService {
         };
     }
 
-    async addStock(id: number, qty: number, userId?: number): Promise<Product> {
-        const client = this.supabaseService.getClient();
-
-        // 1. Get current stock
-        const { data: product, error: findError } = await client
-            .from('products')
-            .select('name, stock')
-            .eq('id', id)
-            .single();
-
-        if (findError || !product) throw new Error('Product not found');
-
-        const newStock = (product.stock || 0) + qty;
-
-        // 2. Update product stock
-        const { data, error } = await client
-            .from('products')
-            .update({ stock: newStock })
-            .eq('id', id)
-            .select()
-            .single();
-
+    async addStock(id: number, qty: number, shopId: string, userId?: number): Promise<Product> {
+        // บวกสต็อกและบันทึกประวัติในคำสั่งเดียว (local/db/06-add-stock.sql) ไม่ทับยอดที่บิลเพิ่งตัด
+        const { data, error } = await this.supabaseService.getClient().rpc('pos_add_stock', {
+            p_product_id: id,
+            p_qty: qty,
+            p_shop_id: shopId,
+        });
         if (error) throw error;
 
-        // 3. Log transaction
-        try {
-            await client.from('stock_transactions').insert([{
-                product_id: id,
-                qty: qty,
-                type: 'IN',
-                reason: 'Manual Add',
-            }]);
-        } catch (e) {
-            console.warn('Failed to log stock transaction:', e);
-        }
-
-        // 4. Log staff action
         if (userId) {
             await this.staffLogsService.createLog(userId, 'ADD_STOCK', {
                 productId: id,
-                productName: product.name,
+                productName: data.name,
                 addedQty: qty,
-                newTotalStock: newStock
+                newTotalStock: data.stock
             });
         }
 
@@ -423,41 +340,38 @@ export class ProductsService {
     }
 
     async getAllStockTransactions(shopId?: string): Promise<any[]> {
-        try {
-            let query = this.supabaseService
-                .getClient()
-                .from('stock_transactions')
-                .select('*, Product:products!inner(*)') // Inner join for shop filtering
-                .order('created_at', { ascending: false })
-                .limit(100);
+        let query = this.supabaseService
+            .getClient()
+            .from('stock_transactions')
+            .select('*, Product:products!inner(*)') // Inner join for shop filtering
+            .order('created_at', { ascending: false })
+            .limit(100);
 
-            if (shopId) {
-                query = query.eq('Product.shop_id', shopId);
-            }
-
-            const { data, error } = await query;
-
-            if (error) return [];
-            return data;
-        } catch (e) {
-            return [];
+        if (shopId) {
+            query = query.eq('Product.shop_id', shopId);
         }
+
+        const { data, error } = await query;
+        // ตอบ error ไม่ใช่ "ไม่มีประวัติ" ไม่งั้นหน้ารายงานแสดงว่าว่างเหมือนเป็นข้อมูลจริง
+        if (error) {
+            console.error('Error fetching stock transactions:', error);
+            throw new InternalServerErrorException('โหลดประวัติสต็อกไม่สำเร็จ');
+        }
+        return data;
     }
 
     async getStockHistory(id: number): Promise<any[]> {
-        // Try to fetch history
-        try {
-            const { data, error } = await this.supabaseService
-                .getClient()
-                .from('stock_transactions')
-                .select('*, Product:products(*)')
-                .eq('product_id', id)
-                .order('created_at', { ascending: false });
+        const { data, error } = await this.supabaseService
+            .getClient()
+            .from('stock_transactions')
+            .select('*, Product:products(*)')
+            .eq('product_id', id)
+            .order('created_at', { ascending: false });
 
-            if (error) return [];
-            return data;
-        } catch (e) {
-            return []; // Return empty if table doesn't exist
+        if (error) {
+            console.error('Error fetching stock history:', error);
+            throw new InternalServerErrorException('โหลดประวัติสต็อกไม่สำเร็จ');
         }
+        return data;
     }
 }

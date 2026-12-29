@@ -5,6 +5,9 @@ import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { RolesGuard } from './guards/roles.guard';
+import { Roles } from './decorators/roles.decorator';
+import { Throttle } from '@nestjs/throttler';
 
 @Controller('auth')
 export class AuthController {
@@ -12,6 +15,7 @@ export class AuthController {
 
     @HttpCode(HttpStatus.OK)
     @Post('login')
+    @Throttle({ default: { limit: 8, ttl: 60000 } })   // กันเดารหัสผ่านพนักงาน (ค่ากลางคือ 100 ครั้งต่อนาที)
     async login(@Body() loginDto: LoginDto, @Res({ passthrough: true }) response: Response) {
         const result = await this.authService.login(loginDto);
 
@@ -20,8 +24,9 @@ export class AuthController {
         // Set HttpOnly Cookie
         response.cookie('access_token', result.access_token, {
             httpOnly: true,
-            secure: true, // Must be true for SameSite: 'none'
-            sameSite: 'none', // Required for cross-site cookies
+            secure: true,
+            // lax: เว็บอื่นส่งฟอร์มมาพร้อม cookie ไม่ได้ หน้าเว็บที่อยู่คนละโดเมนใช้ Bearer token ที่ส่งกลับไปแทน
+            sameSite: 'lax',
             path: '/',
             maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
         });
@@ -40,7 +45,7 @@ export class AuthController {
         response.clearCookie('access_token', {
             httpOnly: true,
             secure: true,
-            sameSite: 'none',
+            sameSite: 'lax',
             path: '/',
         });
         // Clear potential default path cookie (legacy)
@@ -50,7 +55,10 @@ export class AuthController {
     }
 
 
+    // สร้างร้านใหม่ได้เฉพาะ admin ที่ล็อกอินอยู่ ถ้าเปิดสาธารณะ ใครก็ได้บัญชี admin ไว้ยิง API
     @Post('register')
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles('admin')
     async register(@Body() body: RegisterDto) {
         try {
             return await this.authService.register(body.username, body.password, body.shopName);

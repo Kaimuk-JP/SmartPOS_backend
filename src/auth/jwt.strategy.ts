@@ -1,19 +1,17 @@
 
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PassportStrategy } from '@nestjs/passport';
-import { Injectable } from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { SupabaseService } from '../supabase/supabase.service';
+import { currentStaffRole } from './current-staff-role';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
-    constructor(private configService: ConfigService) {
+    constructor(private configService: ConfigService, private readonly supabase: SupabaseService) {
         super({
             jwtFromRequest: ExtractJwt.fromExtractors([
-                (request: any) => {
-                    const token = request?.cookies?.access_token;
-                    if (!token) console.log('JwtStrategy: No access_token cookie found in request to', request.url);
-                    return token;
-                },
+                (request: any) => request?.cookies?.access_token,
                 ExtractJwt.fromAuthHeaderAsBearerToken(), // Fallback
             ]),
             ignoreExpiration: false,
@@ -22,10 +20,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     }
 
     async validate(payload: any) {
+        const role = await currentStaffRole(this.supabase, payload.sub);
+        if (!role) throw new UnauthorizedException();
         return {
             userId: payload.sub,
             username: payload.username,
-            role: payload.role,
+            role,
             shopName: payload.shopName,
             shopId: payload.shopId
         };

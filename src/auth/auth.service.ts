@@ -19,7 +19,8 @@ export class AuthService {
             .eq('username', username)
             .single();
 
-        if (error || !user) {
+        // พนักงานที่ถูกปิด (ลบไม่ได้เพราะบิลเก่าอ้างถึง) ล็อกอินไม่ได้
+        if (error || !user || user.role === 'disabled') {
             return null;
         }
 

@@ -63,32 +63,17 @@ export class PromotionsService {
         };
     }
 
-    async findAll(shopId?: string): Promise<Promotion[]> {
-        let query = this.supabaseService
-            .getClient()
-            .from('promotions')
-            .select('*')
-            .order('created_at', { ascending: false });
-
-        if (shopId) {
-            query = query.eq('shop_id', shopId);
-        }
-
-        const { data, error } = await query;
-
-        if (error) return [];
-        return data.map(item => this.mapToPromotion(item));
-    }
-
     async findActive(shopId?: string): Promise<Promotion[]> {
         let query = this.supabaseService
             .getClient()
             .from('promotions')
-            .select('*')
+            .select('*, promotion_products(product_id)')   // หน้าขายได้สินค้าของทุกโปรในครั้งเดียว
             .eq('is_active', true)
             .lte('start_date', new Date().toISOString())
             .gte('end_date', new Date().toISOString())
-            .order('created_at', { ascending: false });
+            // ลำดับเดียวกับ pos_create_sale ใช้ตัดสินเมื่อโปรลดเท่ากัน (หน้าขายเรียงแบบ stable ตามค่าลดต่อจากนี้)
+            .order('created_at', { ascending: false })
+            .order('id', { ascending: false });
 
         if (shopId) {
             query = query.eq('shop_id', shopId);
@@ -97,7 +82,10 @@ export class PromotionsService {
         const { data, error } = await query;
 
         if (error) return [];
-        return data.map(this.mapToPromotion);
+        return data.map((p) => ({
+            ...this.mapToPromotion(p),
+            product_ids: (p.promotion_products || []).map((r: { product_id: number }) => r.product_id),
+        }));
     }
 
     async findOne(id: number): Promise<Promotion | null> {
@@ -113,7 +101,6 @@ export class PromotionsService {
     }
 
     async create(dto: CreatePromotionDto, shopId?: string): Promise<Promotion> {
-        console.log('Creating promotion with DTO:', JSON.stringify(dto, null, 2));
 
         const insertData: any = {
             name: dto.title,
@@ -130,10 +117,6 @@ export class PromotionsService {
             insertData.shop_id = shopId;
         }
 
-        console.log('Insert data:', JSON.stringify({
-            ...insertData,
-            image_url: insertData.image_url ? `[BASE64 LENGTH: ${insertData.image_url.length}]` : null
-        }, null, 2));
 
         const { data, error } = await this.supabaseService
             .getClient()
@@ -147,7 +130,6 @@ export class PromotionsService {
             throw error;
         }
 
-        console.log('Created promotion:', data);
         return this.mapToPromotion(data);
     }
 
@@ -162,7 +144,6 @@ export class PromotionsService {
         if (dto.end_date !== undefined) updateData.end_date = dto.end_date;
         if (dto.is_active !== undefined) updateData.is_active = dto.is_active;
 
-        console.log(`Updating promotion ${id} with:`, updateData);
 
         const { data, error } = await this.supabaseService
             .getClient()

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Injectable, ForbiddenException, ConflictException } from '@nestjs/common';
 import { SupabaseService } from '../supabase/supabase.service';
 import * as bcrypt from 'bcrypt';
 import { CreateStaffDto, UpdateStaffDto } from '../auth/dto/staff.dto';
@@ -18,6 +18,7 @@ export class StaffService {
             .select('id, username, role, shop_name, created_at, name, shop_id', { count: 'exact' })
             .eq('shop_id', shopId)
             .neq('role', 'admin')
+            .neq('role', 'disabled')
             .order('created_at', { ascending: false })
             .range(from, to);
 
@@ -38,20 +39,6 @@ export class StaffService {
         };
     }
 
-    async findAll(shopId: string) {
-        const { data, error } = await this.supabaseService.getClient()
-            .from('admins')
-            .select('id, username, role, shop_name, created_at, name, shop_id')
-            .eq('shop_id', shopId)
-            // .eq('role', 'staff') // Optional: If we strictly want only staff role.
-            .neq('role', 'admin'); // Don't list other admins? Or maybe query param? Assuming list staff.
-
-        // Usually we want to list only 'staff' created by this shop.
-
-        if (error) throw error;
-        return data;
-    }
-
     async create(adminId: number, dto: CreateStaffDto, shopId: string) {
         const hash = await bcrypt.hash(dto.password, 10);
 
@@ -69,6 +56,7 @@ export class StaffService {
             .select('id, username, role, shop_name, name')
             .single();
 
+        if (error?.code === '23505') throw new ConflictException('ชื่อผู้ใช้นี้มีแล้ว');
         if (error) throw new Error(error.message);
         return data;
     }
@@ -106,17 +94,20 @@ export class StaffService {
     async delete(adminId: number, staffId: number, shopId: string) {
         const { data: staff } = await this.supabaseService.getClient()
             .from('admins')
-            .select('shop_id')
+            .select('shop_id, role')
             .eq('id', staffId)
             .single();
 
-        if (!staff || staff.shop_id !== shopId) {
+        // ห้ามปิดบัญชีแอดมิน ไม่งั้นร้านที่มีแอดมินคนเดียวจะเข้าระบบไม่ได้เลย
+        if (!staff || staff.shop_id !== shopId || staff.role === 'admin') {
             throw new ForbiddenException('You do not have permission to delete this staff member');
         }
 
+        // ปิดบัญชีแทนการลบ: บิลเก่าอ้างพนักงานไว้ (sales.staff_id) ลบจริงไม่ได้
+        // role 'disabled' ล็อกอินไม่ได้ และโทเคนเดิมใช้ต่อไม่ได้ทันที (ดู current-staff-role.ts)
         const { error } = await this.supabaseService.getClient()
             .from('admins')
-            .delete()
+            .update({ role: 'disabled' })
             .eq('id', staffId);
 
         if (error) throw error;

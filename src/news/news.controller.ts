@@ -7,6 +7,7 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { PaginationDto } from '../common/dto/pagination.dto';
 
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
+import { ShopOwns } from '../auth/guards/shop-owns.guard';
 
 @Controller('news')
 export class NewsController {
@@ -21,17 +22,6 @@ export class NewsController {
         if (!shopId) throw new HttpException('Shop ID is required', HttpStatus.BAD_REQUEST);
 
         return this.newsService.findPaginated(paginationDto, shopId);
-    }
-
-    @Get('published')
-    @UseGuards(OptionalJwtAuthGuard)
-    findPublished(@Query('shopId') queryShopId?: string, @Req() req?: any) {
-        const userShopId = req?.user?.shopId;
-        const shopId = userShopId || queryShopId;
-
-        if (!shopId) throw new HttpException('Shop ID is required', HttpStatus.BAD_REQUEST);
-
-        return this.newsService.findPublished(shopId);
     }
 
     @Get(':id')
@@ -49,7 +39,7 @@ export class NewsController {
     }
 
     @Put(':id')
-    @UseGuards(JwtAuthGuard, RolesGuard)
+    @UseGuards(JwtAuthGuard, RolesGuard, ShopOwns('news'))
     @Roles('admin')
     async update(@Req() req, @Param('id') id: string, @Body() dto: UpdateNewsDto) {
         const news = await this.newsService.update(+id, dto, req.user.userId);
@@ -58,7 +48,7 @@ export class NewsController {
     }
 
     @Delete(':id')
-    @UseGuards(JwtAuthGuard, RolesGuard)
+    @UseGuards(JwtAuthGuard, RolesGuard, ShopOwns('news'))
     @Roles('admin')
     async delete(@Req() req, @Param('id') id: string) {
         if (!await this.newsService.delete(+id, req.user.userId)) throw new HttpException('News not found', HttpStatus.NOT_FOUND);
