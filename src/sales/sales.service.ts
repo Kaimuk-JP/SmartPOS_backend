@@ -1,62 +1,90 @@
-import { Injectable } from '@nestjs/common';
+import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import { SupabaseService } from '../supabase/supabase.service';
 import { CreateSaleDto, UpdateSaleDto } from './dto/sale.dto';
 import { Sale } from './interfaces/sale.interface';
-import { StaffLogsService } from '../staff-logs/staff-logs.service';
 import { PaginationDto } from '../common/dto/pagination.dto';
+import { StaffLogsService } from '../staff-logs/staff-logs.service';
+
+/**
+ * ส่วนหน้าของเลขบิล: อักษรย่อร้าน + วันเดือนปี พ.ศ. 2 หลัก เช่น "Meow Loan" วันที่ 26/12/2569 -> "ml261269"
+ * เลขลำดับ 4 หลักต่อท้ายให้ฐานข้อมูลออกเอง (ใน transaction เดียวกับการบันทึกบิล)
+ */
+function billPrefix(shopName: string | undefined, date: Date): string {
+    const day = date.getDate().toString().padStart(2, '0');
+    const month = (date.getMonth() + 1).toString().padStart(2, '0');
+    const yearBE = (date.getFullYear() + 543).toString().slice(-2);
+
+    let prefix = 'ss';
+    if (shopName) {
+        const parts = shopName.trim().split(/\s+/);
+        if (parts.length >= 2) {
+            prefix = (parts[0][0] + parts[1][0]).toLowerCase();
+        } else {
+            prefix = shopName.substring(0, 2).toLowerCase();
+        }
+    }
+    return `${prefix}${day}${month}${yearBE}`;
+}
+
+interface DbError {
+    code?: string;
+    message?: string;
+    details?: string | null;
+    hint?: string | null;
+}
+
+/** แปลง error จาก pos_create_sale (SQLSTATE ของเราเอง ดู local/db/04-sales-atomic-create.sql) เป็น HTTP */
+export function toSaleHttpException(error: DbError): HttpException {
+    const message = error.message || 'บันทึกการขายไม่สำเร็จ';
+    switch (error.code) {
+        case 'SPMIS': {
+            let expected: unknown = null;
+            try {
+                expected = error.details ? JSON.parse(error.details) : null;
+            } catch {
+                expected = error.details;
+            }
+            return new HttpException(
+                { statusCode: HttpStatus.CONFLICT, code: 'TOTAL_MISMATCH', message, expected },
+                HttpStatus.CONFLICT,
+            );
+        }
+        case 'SPPTS':
+            return new HttpException(
+                { statusCode: HttpStatus.CONFLICT, code: 'INSUFFICIENT_POINTS', message },
+                HttpStatus.CONFLICT,
+            );
+        case 'SPCPN':
+            return new HttpException(
+                { statusCode: HttpStatus.CONFLICT, code: 'COUPON_INVALID', message },
+                HttpStatus.CONFLICT,
+            );
+        case 'SPINV':
+        case 'SPPRD':
+        case 'SPCUS':
+            return new HttpException(
+                { statusCode: HttpStatus.BAD_REQUEST, code: 'INVALID_SALE', message },
+                HttpStatus.BAD_REQUEST,
+            );
+        case 'PGRST202':
+            // PostgREST หาฟังก์ชันไม่เจอ: ยังไม่ได้ลง migration
+            console.error('pos_create_sale not found: run local/db/04-sales-atomic-create.sql', error);
+            return new HttpException(
+                'ฐานข้อมูลยังไม่มีฟังก์ชัน pos_create_sale (ยังไม่ได้ลง migration 04)',
+                HttpStatus.INTERNAL_SERVER_ERROR,
+            );
+        default:
+            console.error('pos_create_sale failed:', error);
+            return new HttpException('บันทึกการขายไม่สำเร็จ', HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+}
 
 @Injectable()
 export class SalesService {
     constructor(
         private readonly supabaseService: SupabaseService,
-        private readonly staffLogsService: StaffLogsService
+        private readonly staffLogsService: StaffLogsService,
     ) { }
-
-    private async generateBillNumber(shopName?: string): Promise<string> {
-        const now = new Date();
-        const day = now.getDate().toString().padStart(2, '0');
-        const month = (now.getMonth() + 1).toString().padStart(2, '0');
-        const yearBE = (now.getFullYear() + 543).toString().slice(-2);
-        const dateStr = `${day}${month}${yearBE}`;
-
-        // Generate prefix from shop name (e.g., "Meow Loan" -> "ml")
-        let prefix = 'ss';
-        if (shopName) {
-            const parts = shopName.trim().split(/\s+/);
-            if (parts.length >= 2) {
-                prefix = (parts[0][0] + parts[1][0]).toLowerCase();
-            } else {
-                prefix = shopName.substring(0, 2).toLowerCase();
-            }
-        }
-
-        try {
-            // Find the last bill number for today to increment it
-            const { data, error } = await this.supabaseService
-                .getClient()
-                .from('sales')
-                .select('bill_number')
-                .like('bill_number', `${prefix}${dateStr}%`)
-                .order('bill_number', { ascending: false })
-                .limit(1);
-
-            if (error || !data || data.length === 0) {
-                return `${prefix}${dateStr}0001`;
-            }
-
-            const lastBillNumber = data[0].bill_number;
-            // Extract the last 4 digits (sequence)
-            const lastSeqStr = lastBillNumber.slice(-4);
-            const lastSeq = parseInt(lastSeqStr);
-            const nextSeq = (isNaN(lastSeq) ? 1 : lastSeq + 1).toString().padStart(4, '0');
-
-            return `${prefix}${dateStr}${nextSeq}`;
-        } catch (err) {
-            // Fallback to random if something goes wrong
-            const random = Math.floor(Math.random() * 1000).toString().padStart(3, '0');
-            return `${prefix}${dateStr}ERR${random}`;
-        }
-    }
 
     async findAll(
         paginationDto: PaginationDto,
@@ -211,182 +239,55 @@ export class SalesService {
         return (data || []).map(item => this.mapToSale(item));
     }
 
-    async create(dto: CreateSaleDto, shopName?: string): Promise<Sale> {
+    /**
+     * บันทึกบิลขาย: ทุกขั้น (หัวบิล รายการ ตัดสต็อก ประวัติสต็อก คูปอง แต้มลูกค้า) ทำในฟังก์ชัน
+     * pos_create_sale ของ PostgreSQL ใน transaction เดียว ล้มตรงไหนก็ยกเลิกทั้งบิล
+     * ยอดเงินคิดใหม่จากราคาในฐานข้อมูล ถ้าไม่ตรงกับยอดที่หน้าจอเก็บเงินจะปฏิเสธ (409)
+     */
+    async create(dto: CreateSaleDto, shopName?: string, shopId?: string): Promise<Sale> {
         const client = this.supabaseService.getClient();
-        const billNumber = await this.generateBillNumber(shopName);
 
-
-        try {
-            // 1. Insert sale header
-            const { data: sale, error: saleError } = await client
-                .from('sales')
-                .insert([{
-                    bill_number: billNumber,
-                    customer_id: dto.customerId || null,
-                    subtotal: Number(dto.subtotal) || 0,
-                    discount: Number(dto.discount) || 0,
-                    total: Number(dto.total) || 0,
-                    payment_method: dto.paymentMethod || 'cash',
-                    amount_received: Number(dto.amountReceived) || Number(dto.total) || 0,
-                    change_amount: Number(dto.changeAmount) || 0,
-                    status: dto.status || 'completed',
-                    staff_id: dto.staffId,
-                    coupon_code: dto.couponCode || null,
-                    points_redeemed: Number(dto.pointsRedeemed) || 0
-                }])
-                .select()
-                .single();
-
-            if (saleError) {
-                console.error('Sale Header Insert Error Details:', saleError);
-                throw new Error(`Failed to create sale: ${saleError.message}`);
-            }
-
-            if (!sale) throw new Error('Failed to create sale: No data returned from Supabase');
-
-            // 2. Insert sale items
-            const saleItems = dto.items.map((item) => ({
-                sale_id: sale.id,
-                product_id: item.productId,
-                product_name: item.productName,
-                price: Number(item.price) || 0,
-                quantity: Number(item.quantity) || 0,
-                subtotal: (Number(item.price) || 0) * (Number(item.quantity) || 0),
-            }));
-
-            const { error: itemsError } = await client
-                .from('sale_items')
-                .insert(saleItems);
-
-            if (itemsError) {
-                console.error('Sale Items Insert Error Details:', itemsError);
-                // Optional: Rollback sale header if possible, but Supabase doesn't support easy transactions via JS client without RPC
-                throw new Error(`Failed to create sale items: ${itemsError.message}`);
-            }
-
-            // 3. Update Stock & Log Transactions (Parallel execution for performance)
-            await Promise.all(dto.items.map(async (item) => {
-                const qty = Number(item.quantity) || 0;
-
-                // Decrement Stock
-                const { error: stockError } = await client.rpc('decrement_stock', {
-                    p_id: item.productId,
-                    p_qty: qty
-                });
-
-                // If RPC fails (maybe not exists), try manual update (less safe for concurrency but works for simple cases)
-                if (stockError) {
-                    // Fallback manual update
-                    const { data: current } = await client.from('products').select('stock').eq('id', item.productId).single();
-                    if (current) {
-                        await client.from('products').update({ stock: (current.stock || 0) - qty }).eq('id', item.productId);
-                    }
-                }
-
-                // Log Transaction
-                await client.from('stock_transactions').insert([{
+        const { data, error } = await client.rpc('pos_create_sale', {
+            p_sale: {
+                items: (dto.items || []).map((item) => ({
                     product_id: item.productId,
-                    qty: qty,
-                    type: 'OUT',
-                    reason: `Sale #${billNumber}`,
-                    sale_id: sale.id
-                }]);
-            }));
+                    quantity: item.quantity,
+                    product_name: item.productName,
+                })),
+                customer_id: dto.customerId ?? null,
+                staff_id: dto.staffId ?? null,
+                shop_id: shopId ?? null,
+                bill_prefix: billPrefix(shopName, new Date()),
+                points_redeemed: dto.pointsRedeemed ?? 0,
+                coupon_code: dto.couponCode || null,
+                client_total: dto.total,
+                payment_method: dto.paymentMethod || 'cash',
+                amount_received: dto.amountReceived ?? null,
+                status: dto.status || 'completed',
+            },
+        });
 
-            const result = await this.findOne(sale.id);
-            if (!result) throw new Error('Sale created but could not be retrieved from DB');
-
-            // 3. Update customer points and total spent
-            if (dto.customerId) {
-                const custId = Number(dto.customerId);
-                if (!isNaN(custId)) {
-                    try {
-                        const { data: customer, error: fetchError } = await client
-                            .from('customers')
-                            .select('points, total_spent')
-                            .eq('id', custId)
-                            .single();
-
-                        if (fetchError) {
-                            console.error(`Error fetching customer ${custId} for points update:`, fetchError);
-                        } else if (customer) {
-                            const saleTotal = Number(dto.total) || 0;
-                            const pointsRedeemed = Number(dto.pointsRedeemed) || 0;
-
-                            // 100 Baht = 1 Point (Ratio 100:1)
-                            const earnedPoints = Math.floor(saleTotal / 100);
-
-                            // Calculate new values
-                            const currentPoints = Number(customer.points) || 0;
-                            const currentTotalSpent = Number(customer.total_spent) || 0;
-
-                            const newPoints = Math.max(0, currentPoints + earnedPoints - pointsRedeemed);
-                            const newTotalSpent = currentTotalSpent + saleTotal;
-
-                            console.log(`Updating Customer ${custId}: Bill #${billNumber}, Total: ${saleTotal}, Earned: ${earnedPoints}, Redeemed: ${pointsRedeemed}`);
-                            console.log(`Old Balance - Points: ${currentPoints}, Spent: ${currentTotalSpent}`);
-                            console.log(`New Balance - Points: ${newPoints}, Spent: ${newTotalSpent}`);
-
-                            const { error: updateError } = await client
-                                .from('customers')
-                                .update({
-                                    points: newPoints,
-                                    total_spent: newTotalSpent,
-                                    updated_at: new Date()
-                                })
-                                .eq('id', custId);
-
-                            if (updateError) {
-                                console.error(`Failed to update customer ${custId} points in DB:`, updateError);
-                            } else {
-                                console.log(`Successfully updated customer ${custId} points.`);
-                            }
-                        }
-                    } catch (customerUpdateError) {
-                        console.error('Exception during customer points update:', customerUpdateError);
-                        // We don't throw here to ensure the sale is still recorded
-                    }
-                }
-            }
-
-            // 4. Update coupon usage count if coupon was used
-            if (dto.couponCode) {
-                try {
-                    const { data: couponData, error: couponFetchError } = await client
-                        .from('coupons')
-                        .select('id, current_usage')
-                        .eq('code', dto.couponCode)
-                        .limit(1);
-
-                    if (!couponFetchError && couponData && couponData.length > 0) {
-                        const coupon = couponData[0];
-                        await client
-                            .from('coupons')
-                            .update({ current_usage: (coupon.current_usage || 0) + 1 })
-                            .eq('id', coupon.id);
-                        console.log(`Updated coupon ${dto.couponCode} usage to ${(coupon.current_usage || 0) + 1}`);
-                    }
-                } catch (couponUpdateError) {
-                    console.error('Failed to update coupon usage:', couponUpdateError);
-                    // Don't throw - sale should still complete
-                }
-            }
-
-            // 5. Log staff action
-            if (dto.staffId) {
-                await this.staffLogsService.createLog(dto.staffId, 'CREATE_SALE', {
-                    saleId: result.id,
-                    billNumber: result.billNumber,
-                    total: result.total
-                });
-            }
-
-            return result;
-
-        } catch (error) {
-            console.error('SalesService.create Final Error:', error);
-            throw error;
+        if (error) {
+            throw toSaleHttpException(error);
         }
+
+        const created = data as { id: number; bill_number: string; total: number };
+        const result = await this.findOne(created.id);
+        if (!result) {
+            throw new HttpException(
+                `บันทึกบิล ${created.bill_number} แล้ว แต่อ่านกลับไม่ได้`,
+                HttpStatus.INTERNAL_SERVER_ERROR,
+            );
+        }
+
+        // staff log ไม่ต้องรอ และถ้าพลาดก็ไม่กระทบบิลที่บันทึกแล้ว
+        if (dto.staffId) {
+            void this.staffLogsService
+                .createLog(dto.staffId, 'CREATE_SALE', { saleId: result.id, billNumber: result.billNumber, total: result.total })
+                .catch((err) => console.error(`staff log ของบิล ${result.billNumber} ไม่สำเร็จ:`, err));
+        }
+
+        return result;
     }
 
     async update(id: number, dto: UpdateSaleDto): Promise<Sale | null> {

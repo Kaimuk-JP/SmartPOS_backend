@@ -16,6 +16,7 @@ services:
       - ../database_master_setup.sql:/docker-entrypoint-initdb.d/01-master-setup.sql:ro
       - ./db/02-lock-anon.sql:/docker-entrypoint-initdb.d/02-lock-anon.sql:ro
       - ./db/03-held-bills-shop-id.sql:/docker-entrypoint-initdb.d/03-held-bills-shop-id.sql:ro
+      - ./db/04-sales-atomic-create.sql:/docker-entrypoint-initdb.d/04-sales-atomic-create.sql:ro
     ports:
       - "127.0.0.1:${DB_PORT:-5432}:5432"
     healthcheck:
