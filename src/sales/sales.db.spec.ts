@@ -475,6 +475,54 @@ describeDb('pos_create_sale (PostgreSQL)', () => {
     expect(await snapshot()).toEqual(before);
   });
 
+  it('สินค้าหรือลูกค้าของร้านอื่น: ปฏิเสธ ไม่แตะสต็อกและแต้มของร้านนั้น', async () => {
+    const other = `OTHER-${tag}`;
+    const { rows: p } = await pool.query(
+      `INSERT INTO products (shop_id, name, price, stock) VALUES ($1, $2, 10, 50) RETURNING id`,
+      [other, `other-${tag}`],
+    );
+    const { rows: cu } = await pool.query(
+      `INSERT INTO customers (shop_id, name, phone, points, total_spent) VALUES ($1, 'อีกร้าน', $2, 5000, 0) RETURNING id`,
+      [other, `O${tag}`],
+    );
+    const otherProduct = Number(p[0].id);
+    const otherCustomer = Number(cu[0].id);
+    const before = await snapshot();
+    const c = await connect();
+    try {
+      await expect(
+        createSale(c, {
+          ...sale([[fx.productIds[0], 1]]),
+          items: [{ product_id: otherProduct, quantity: 1 }],
+          client_total: 10,
+        }),
+      ).rejects.toMatchObject({ code: 'SPPRD' });
+      await expect(
+        createSale(
+          c,
+          sale([[fx.productIds[0], 1]], {
+            customer_id: otherCustomer,
+            points_redeemed: 1000,
+          }),
+        ),
+      ).rejects.toMatchObject({ code: 'SPCUS' });
+      await expect(
+        createSale(c, { ...sale([[fx.productIds[0], 1]]), shop_id: null }),
+      ).rejects.toMatchObject({ code: 'SPINV' });
+      expect(
+        Number(await scalar(`SELECT stock FROM products WHERE id = $1`, [otherProduct])),
+      ).toBe(50);
+      expect(
+        Number(await scalar(`SELECT points FROM customers WHERE id = $1`, [otherCustomer])),
+      ).toBe(5000);
+    } finally {
+      c.release();
+      await pool.query(`DELETE FROM customers WHERE id = $1`, [otherCustomer]);
+      await pool.query(`DELETE FROM products WHERE id = $1`, [otherProduct]);
+    }
+    expect(await snapshot()).toEqual(before);
+  });
+
   it('บิลที่ไม่ใช่ completed: ปฏิเสธ ไม่ตัดสต็อก ไม่ให้แต้ม', async () => {
     const before = await snapshot();
     const c = await connect();

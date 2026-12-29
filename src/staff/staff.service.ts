@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Injectable, ForbiddenException, ConflictException } from '@nestjs/common';
 import { SupabaseService } from '../supabase/supabase.service';
 import * as bcrypt from 'bcrypt';
 import { CreateStaffDto, UpdateStaffDto } from '../auth/dto/staff.dto';
@@ -56,6 +56,7 @@ export class StaffService {
             .select('id, username, role, shop_name, name')
             .single();
 
+        if (error?.code === '23505') throw new ConflictException('ชื่อผู้ใช้นี้มีแล้ว');
         if (error) throw new Error(error.message);
         return data;
     }

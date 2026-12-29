@@ -56,7 +56,7 @@ $$;
 --   items            [{product_id, quantity, product_name?}]  ราคาใช้ของ products ในฐานข้อมูลเท่านั้น
 --   customer_id      ลูกค้า (ไม่บังคับ)
 --   staff_id         พนักงาน
---   shop_id          ร้านของพนักงาน ใช้เลือกโปรโมชันและคูปองของร้าน
+--   shop_id          ร้านของพนักงาน (บังคับ) สินค้า ลูกค้า โปรโมชัน คูปอง ต้องเป็นของร้านนี้
 --   bill_prefix      ส่วนหน้าเลขบิล (อักษรย่อร้าน + วันที่) เลขลำดับ 4 หลักออกที่นี่
 --   points_redeemed  แต้มที่ลูกค้าใช้
 --   coupon_code      รหัสคูปอง (ไม่บังคับ)
@@ -133,18 +133,24 @@ BEGIN
         RAISE EXCEPTION 'ไม่มียอดสุทธิจากหน้าจอ' USING ERRCODE = 'SPINV';
     END IF;
 
+    -- สินค้า ลูกค้า โปรโมชัน และคูปอง ต้องเป็นของร้านนี้เท่านั้น ไม่งั้นพนักงานร้านหนึ่งตัดสต็อกหรือแต้มของอีกร้านได้
+    IF v_shop_id IS NULL THEN
+        RAISE EXCEPTION 'ไม่รู้ว่าบิลนี้เป็นของร้านไหน' USING ERRCODE = 'SPINV';
+    END IF;
+
     -- เลขบิล: ล็อกตามส่วนหน้า (ร้าน+วัน) ให้สองบิลพร้อมกันไม่ได้เลขซ้ำ ปล่อยล็อกเมื่อ commit/rollback
     PERFORM pg_advisory_xact_lock(hashtext('pos_create_sale:' || v_bill_prefix));
 
     -- ล็อกแถวสินค้าตามลำดับ id ราคาจะไม่เปลี่ยนจนกว่าบิลนี้เสร็จ
     PERFORM 1 FROM public.products p
     WHERE p.id IN (SELECT (e ->> 'product_id')::BIGINT FROM jsonb_array_elements(v_items) e)
+      AND p.shop_id = v_shop_id
     ORDER BY p.id
     FOR UPDATE;
 
     SELECT i.product_id INTO v_missing_product
     FROM jsonb_to_recordset(v_items) AS i(product_id BIGINT)
-    LEFT JOIN public.products p ON p.id = i.product_id
+    LEFT JOIN public.products p ON p.id = i.product_id AND p.shop_id = v_shop_id
     WHERE p.id IS NULL
     LIMIT 1;
     IF v_missing_product IS NOT NULL THEN
@@ -166,7 +172,7 @@ BEGIN
           AND pr.is_active
           AND pr.start_date <= now()
           AND pr.end_date >= now()
-          AND (v_shop_id IS NULL OR pr.shop_id = v_shop_id)
+          AND pr.shop_id = v_shop_id
         ORDER BY pr.discount_value DESC, pr.created_at DESC, pr.id DESC
         LIMIT 1
     ) promo ON TRUE;
@@ -179,7 +185,7 @@ BEGIN
         SELECT * INTO v_coupon
         FROM public.coupons c
         WHERE c.code = v_coupon_code
-          AND (v_shop_id IS NULL OR c.shop_id = v_shop_id)
+          AND c.shop_id = v_shop_id
         LIMIT 1
         FOR UPDATE;
 
@@ -289,11 +295,12 @@ BEGIN
         SET points = coalesce(points, 0) + v_points_earned - v_points_redeemed,
             total_spent = coalesce(total_spent, 0) + v_total
         WHERE id = v_customer_id
+          AND shop_id = v_shop_id
           AND coalesce(points, 0) >= v_points_redeemed
         RETURNING points INTO v_new_points;
 
         IF NOT FOUND THEN
-            IF EXISTS (SELECT 1 FROM public.customers WHERE id = v_customer_id) THEN
+            IF EXISTS (SELECT 1 FROM public.customers WHERE id = v_customer_id AND shop_id = v_shop_id) THEN
                 RAISE EXCEPTION 'แต้มของลูกค้าไม่พอ' USING ERRCODE = 'SPPTS';
             END IF;
             RAISE EXCEPTION 'ไม่พบลูกค้า id %', v_customer_id USING ERRCODE = 'SPCUS';

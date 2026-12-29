@@ -340,41 +340,38 @@ export class ProductsService {
     }
 
     async getAllStockTransactions(shopId?: string): Promise<any[]> {
-        try {
-            let query = this.supabaseService
-                .getClient()
-                .from('stock_transactions')
-                .select('*, Product:products!inner(*)') // Inner join for shop filtering
-                .order('created_at', { ascending: false })
-                .limit(100);
+        let query = this.supabaseService
+            .getClient()
+            .from('stock_transactions')
+            .select('*, Product:products!inner(*)') // Inner join for shop filtering
+            .order('created_at', { ascending: false })
+            .limit(100);
 
-            if (shopId) {
-                query = query.eq('Product.shop_id', shopId);
-            }
-
-            const { data, error } = await query;
-
-            if (error) return [];
-            return data;
-        } catch (e) {
-            return [];
+        if (shopId) {
+            query = query.eq('Product.shop_id', shopId);
         }
+
+        const { data, error } = await query;
+        // ตอบ error ไม่ใช่ "ไม่มีประวัติ" ไม่งั้นหน้ารายงานแสดงว่าว่างเหมือนเป็นข้อมูลจริง
+        if (error) {
+            console.error('Error fetching stock transactions:', error);
+            throw new InternalServerErrorException('โหลดประวัติสต็อกไม่สำเร็จ');
+        }
+        return data;
     }
 
     async getStockHistory(id: number): Promise<any[]> {
-        // Try to fetch history
-        try {
-            const { data, error } = await this.supabaseService
-                .getClient()
-                .from('stock_transactions')
-                .select('*, Product:products(*)')
-                .eq('product_id', id)
-                .order('created_at', { ascending: false });
+        const { data, error } = await this.supabaseService
+            .getClient()
+            .from('stock_transactions')
+            .select('*, Product:products(*)')
+            .eq('product_id', id)
+            .order('created_at', { ascending: false });
 
-            if (error) return [];
-            return data;
-        } catch (e) {
-            return []; // Return empty if table doesn't exist
+        if (error) {
+            console.error('Error fetching stock history:', error);
+            throw new InternalServerErrorException('โหลดประวัติสต็อกไม่สำเร็จ');
         }
+        return data;
     }
 }

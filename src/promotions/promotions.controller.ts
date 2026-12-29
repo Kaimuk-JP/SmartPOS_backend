@@ -62,11 +62,6 @@ export class PromotionsController {
         return this.promotionProductsService.getProductsByPromotion(+id);
     }
 
-    @Get('by-product/:productId')
-    async getPromotionsByProduct(@Param('productId') productId: string) {
-        return this.promotionProductsService.getPromotionsByProduct(+productId);
-    }
-
     @Post()
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles('admin')

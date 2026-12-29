@@ -358,7 +358,7 @@ export class SalesService {
             }
 
             // Chart Data Mapping
-            let bucketKey: string;
+            let bucketKey: string | undefined;
             if (viewType === 'daily') {
                 if (saleDate.getFullYear() === currentYear && (saleDate.getMonth() + 1) === currentMonth) {
                     bucketKey = `${saleDate.getDate()}/${currentMonth}`;
@@ -368,6 +368,10 @@ export class SalesService {
                     bucketKey = `${saleDate.getMonth() + 1}/${currentYear}`;
                 }
             }
+
+            // กราฟใช้ยอดสุทธิของบิล (หักโปร แต้ม คูปองแล้ว) แบบเดียวกับการ์ดยอดขาย ไม่งั้นผลรวมของแท่งไม่ตรงกับการ์ด
+            const bucket = bucketKey ? chartBuckets.get(bucketKey) : undefined;
+            if (bucket) bucket.total += saleTotal;
 
             const items = sale.sale_items as any[];
             items?.forEach(item => {
@@ -380,15 +384,7 @@ export class SalesService {
                 if (isYesterday) yesterdayCost += itemsCost;
                 if (inPeriod) totalCostAmount += itemsCost;
 
-                // Chart aggregation
-                if (bucketKey) {
-                    const b = chartBuckets.get(bucketKey);
-                    if (b) {
-                        b.total += subtotal;
-                        b.cost += itemsCost;
-                        b.profit = b.total - b.cost;
-                    }
-                }
+                if (bucket) bucket.cost += itemsCost;
 
                 // Top Selling (Last 30 Days)
                 if (isLast30Days) {
@@ -412,7 +408,7 @@ export class SalesService {
         if (yesterdayAmount > 0) growthRate = ((todayAmount - yesterdayAmount) / yesterdayAmount) * 100;
         else if (todayAmount > 0) growthRate = 100;
 
-        const chartData = Array.from(chartBuckets.entries()).map(([date, data]) => ({ date, ...data }));
+        const chartData = Array.from(chartBuckets.entries()).map(([date, data]) => ({ date, ...data, profit: data.total - data.cost }));
         const paymentStats = Array.from(paymentMap.entries()).map(([paymentMethod, stats]) => ({ paymentMethod, ...stats })).sort((a, b) => b.total - a.total);
         const topSellingProducts = Array.from(productMap.values()).sort((a, b) => b.totalQty - a.totalQty).slice(0, 5);
         const topSellingCategories = Array.from(categoryMap.values()).sort((a, b) => b.totalQty - a.totalQty).slice(0, 5);
@@ -531,7 +527,7 @@ export class SalesService {
 
         if (error) {
             console.error('Error fetching product sales stats:', error);
-            return { data: [], total: 0, limit, offset, nextPage: null };
+            throw new InternalServerErrorException('โหลดยอดขายรายสินค้าไม่สำเร็จ');
         }
 
         // Aggregate product stats

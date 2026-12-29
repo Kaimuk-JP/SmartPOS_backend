@@ -51,25 +51,6 @@ export class CouponsService {
         };
     }
 
-    async findAll(shopId?: string): Promise<Coupon[]> {
-        let query = this.supabaseService
-            .getClient()
-            .from('coupons')
-            .select('*')
-            .order('created_at', { ascending: false });
-
-        if (shopId) {
-            query = query.eq('shop_id', shopId);
-        }
-
-        const { data, error } = await query;
-
-        if (error) {
-            return [];
-        }
-        return (data || []).map(item => this.mapToCoupon(item));
-    }
-
     async findOne(id: number): Promise<Coupon | null> {
         const { data, error } = await this.supabaseService
             .getClient()
