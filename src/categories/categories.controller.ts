@@ -28,7 +28,8 @@ export class CategoriesController {
         if (!shopId) throw new HttpException('Shop ID is required', HttpStatus.BAD_REQUEST);
 
         const paginationDto: PaginationDto = {};
-        const limitNum = limit ? parseInt(limit, 10) : undefined;
+        // อ่าน limit เองไม่ผ่าน PaginationDto จึงต้องจำกัด 1000 ที่นี่ด้วย (route นี้เปิดให้คนไม่ล็อกอิน)
+        const limitNum = limit ? Math.min(parseInt(limit, 10), 1000) : undefined;
         let offsetNum = offset !== undefined ? parseInt(offset, 10) : undefined;
 
         // Fallback: Calculate offset from page if offset is missing

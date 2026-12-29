@@ -4,6 +4,9 @@ import { CreateProductDto, UpdateProductDto } from './dto/product.dto';
 import { Product } from './interfaces/product.interface';
 import { StaffLogsService } from '../staff-logs/staff-logs.service';
 import { PaginationDto } from '../common/dto/pagination.dto';
+import { unlink } from 'fs/promises';
+import { join } from 'path';
+import { UPLOAD_DIR } from '../uploads/uploads.controller';
 
 @Injectable()
 export class ProductsService {
@@ -237,6 +240,23 @@ export class ProductsService {
             console.error('Failed to delete images from storage:', e);
             // Don't throw, just log. Deleting the product is the main goal.
         }
+        await this.deleteLocalUploads(urls);
+    }
+
+    // ลบไฟล์ที่อัปโหลดไว้ในเครื่อง (/api/uploads/...) เมื่อไม่มีสินค้าหรือรูปสินค้าไหนอ้างถึงแล้ว
+    // เช็กก่อนเพราะรูปหลักของสินค้า (products.image_url) ใช้ URL เดียวกับแถวใน product_images
+    private async deleteLocalUploads(urls: string[]) {
+        const client = this.supabaseService.getClient();
+        for (const url of urls) {
+            const name = url.split('/api/uploads/')[1];
+            if (!name || !/^[\w-]+\.(jpg|png|webp|gif)$/.test(name)) continue; // ชื่อที่ backend ตั้งเองเท่านั้น กันหลุดออกนอกโฟลเดอร์
+            const [products, images] = await Promise.all([
+                client.from('products').select('id', { count: 'exact', head: true }).eq('image_url', url),
+                client.from('product_images').select('id', { count: 'exact', head: true }).eq('url', url),
+            ]);
+            if (products.error || images.error || (products.count || 0) + (images.count || 0) > 0) continue;
+            await unlink(join(UPLOAD_DIR, name)).catch(() => { /* ไฟล์หายไปแล้วก็ไม่เป็นไร */ });
+        }
     }
 
     async addImage(productId: number, url: string, isMain: boolean = false): Promise<any> {
@@ -261,7 +281,9 @@ export class ProductsService {
 
     async removeImage(imageId: number): Promise<boolean> {
         const client = this.supabaseService.getClient();
+        const { data: img } = await client.from('product_images').select('url').eq('id', imageId).maybeSingle();
         const { error } = await client.from('product_images').delete().eq('id', imageId);
+        if (!error && img?.url) await this.deleteLocalUploads([img.url]);
         return !error;
     }
 
