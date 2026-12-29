@@ -24,17 +24,6 @@ export class NewsController {
         return this.newsService.findPaginated(paginationDto, shopId);
     }
 
-    @Get('published')
-    @UseGuards(OptionalJwtAuthGuard)
-    findPublished(@Query('shopId') queryShopId?: string, @Req() req?: any) {
-        const userShopId = req?.user?.shopId;
-        const shopId = userShopId || queryShopId;
-
-        if (!shopId) throw new HttpException('Shop ID is required', HttpStatus.BAD_REQUEST);
-
-        return this.newsService.findPublished(shopId);
-    }
-
     @Get(':id')
     async findOne(@Param('id') id: string) {
         const news = await this.newsService.findOne(+id);

@@ -94,17 +94,6 @@ export class ProductsController {
         return product;
     }
 
-    @Get('barcode/:barcode')
-    @UseGuards(OptionalJwtAuthGuard)
-    async findByBarcode(@Param('barcode') barcode: string, @Query('shopId') queryShopId?: string, @Req() req?: any) {
-        const shopId = req?.user?.shopId || queryShopId;
-        const product = hideCost(await this.productsService.findByBarcode(barcode, shopId), req);
-        if (!product) {
-            throw new HttpException('Product not found', HttpStatus.NOT_FOUND);
-        }
-        return product;
-    }
-
     @Post()
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles('admin', 'staff')

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import { SupabaseService } from '../supabase/supabase.service';
 import { CreateProductDto, UpdateProductDto } from './dto/product.dto';
 import { Product } from './interfaces/product.interface';
@@ -60,7 +60,8 @@ export class ProductsService {
 
         if (error) {
             console.error('Error in findPaginated:', error);
-            return { data: [], total: 0, limit, offset, nextPage: null };
+            // ตอบ error ไม่ใช่ "ไม่มีสินค้า" ไม่งั้นรายงานที่วนโหลดทีละหน้าจะหยุดกลางทางโดยไม่มีใครรู้
+            throw new InternalServerErrorException('โหลดสินค้าไม่สำเร็จ');
         }
 
         const total = count || 0;
@@ -82,23 +83,6 @@ export class ProductsService {
             .select('*, category:categories(id, name)')
             .eq('id', id)
             .single();
-
-        if (error) return null;
-        return this.mapToProduct(data);
-    }
-
-    async findByBarcode(barcode: string, shopId?: string): Promise<Product | null> {
-        let query = this.supabaseService
-            .getClient()
-            .from('products')
-            .select('*, category:categories(id, name)')
-            .eq('barcode', barcode);
-
-        if (shopId) {
-            query = query.eq('shop_id', shopId);
-        }
-
-        const { data, error } = await query.single();
 
         if (error) return null;
         return this.mapToProduct(data);
@@ -245,6 +229,8 @@ export class ProductsService {
 
     // ลบไฟล์ที่อัปโหลดไว้ในเครื่อง (/api/uploads/...) เมื่อไม่มีสินค้าหรือรูปสินค้าไหนอ้างถึงแล้ว
     // เช็กก่อนเพราะรูปหลักของสินค้า (products.image_url) ใช้ URL เดียวกับแถวใน product_images
+    // shortcut: ยังเหลือไฟล์ค้างเมื่อเปลี่ยนรูปหลักในฟอร์มแก้สินค้า ลบข่าว หรือเลือกรูปแล้วปิดฟอร์มโดยไม่บันทึก
+    // (ไฟล์ละไม่เกิน 5MB) ถ้า ~/pos/uploads โตจนกินที่ ให้เขียนสคริปต์ลบไฟล์ที่ไม่มีแถวไหนอ้างถึง
     private async deleteLocalUploads(urls: string[]) {
         const client = this.supabaseService.getClient();
         for (const url of urls) {

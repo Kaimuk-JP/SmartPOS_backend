@@ -1,18 +1,24 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { verifyMemberToken, verifyStaffToken } from '../member-token';
+import { SupabaseService } from '../../supabase/supabase.service';
+import { currentStaffRole } from '../current-staff-role';
 
 // ให้ผ่านเมื่อเป็นพนักงาน/แอดมิน (โทเคนปกติ) หรือเป็นสมาชิกที่ขอดูข้อมูล "ของตัวเอง" เท่านั้น
 // ใช้กับ route ที่มีพารามิเตอร์ :id หรือ :customerId เป็นรหัสลูกค้า
 @Injectable()
 export class StaffOrMemberGuard implements CanActivate {
-  canActivate(context: ExecutionContext): boolean {
+  constructor(private readonly supabase: SupabaseService) {}
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest();
     const bearer = String(req.headers?.authorization || '').replace(/^Bearer\s+/i, '');
     const staffToken = req.cookies?.access_token || bearer;
     if (staffToken) {
       const staff = verifyStaffToken(staffToken);
       if (staff) {
-        req.user = { userId: staff.sub, username: staff.username, role: staff.role, shopName: staff.shopName, shopId: staff.shopId };
+        const role = await currentStaffRole(this.supabase, staff.sub);
+        if (!role) throw new UnauthorizedException();
+        req.user = { userId: staff.sub, username: staff.username, role, shopName: staff.shopName, shopId: staff.shopId };
         return true;
       }
     }

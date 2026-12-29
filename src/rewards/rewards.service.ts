@@ -67,25 +67,6 @@ export class RewardsService {
         return (data || []).map(this.mapToReward);
     }
 
-    async findActive(shopId?: string): Promise<Reward[]> {
-        let query = this.supabaseService
-            .getClient()
-            .from('rewards')
-            .select('*')
-            .eq('active', true)
-            .gt('stock', 0)
-            .order('created_at', { ascending: false });
-
-        if (shopId) {
-            query = query.eq('shop_id', shopId);
-        }
-
-        const { data, error } = await query;
-
-        if (error) return [];
-        return (data || []).map(this.mapToReward);
-    }
-
     async findOne(id: number): Promise<Reward | null> {
         const { data, error } = await this.supabaseService
             .getClient()

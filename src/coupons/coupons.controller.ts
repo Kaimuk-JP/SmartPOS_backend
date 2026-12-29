@@ -6,7 +6,6 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { PaginationDto } from '../common/dto/pagination.dto';
 
-import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
 import { ShopOwns } from '../auth/guards/shop-owns.guard';
 
 @Controller('coupons')
@@ -54,17 +53,6 @@ export class CouponsController {
         return coupon;
     }
 
-    @Get('code/:code')
-    @UseGuards(OptionalJwtAuthGuard)
-    async findByCode(@Param('code') code: string, @Query('shopId') queryShopId?: string, @Req() req?: any) {
-        const shopId = req?.user?.shopId || queryShopId;
-        if (!shopId) throw new HttpException('Shop ID is required', HttpStatus.BAD_REQUEST);
-
-        const coupon = await this.couponsService.findByCode(code, shopId);
-        if (!coupon) throw new HttpException('Coupon not found', HttpStatus.NOT_FOUND);
-        return coupon;
-    }
-
     @Post()
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles('admin')
@@ -95,13 +83,4 @@ export class CouponsController {
         return this.couponsService.validate(dto, shopId);
     }
 
-    @Post('use/:code')
-    @UseGuards(JwtAuthGuard)
-    async useCoupon(@Param('code') code: string, @Query('shopId') queryShopId?: string, @Req() req?: any) {
-        const shopId = req?.user?.shopId || queryShopId;
-        if (!shopId) throw new HttpException('Shop ID is required', HttpStatus.BAD_REQUEST);
-
-        if (!await this.couponsService.useCoupon(code, shopId)) throw new HttpException('Coupon not found', HttpStatus.NOT_FOUND);
-        return { message: 'Coupon used' };
-    }
 }

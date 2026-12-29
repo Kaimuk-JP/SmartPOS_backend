@@ -2,22 +2,18 @@ import {
     Controller,
     Get,
     Post,
-    Put,
     Body,
     Param,
     Query,
-    Delete,
     HttpException,
     HttpStatus,
 } from '@nestjs/common';
 import { SalesService } from './sales.service';
-import { CreateSaleDto, UpdateSaleDto } from './dto/sale.dto';
+import { CreateSaleDto } from './dto/sale.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { StaffOrMemberGuard } from '../auth/guards/staff-or-member.guard';
 import { ShopOwns } from '../auth/guards/shop-owns.guard';
 import { Req, UseGuards } from '@nestjs/common';
-import { RolesGuard } from '../auth/guards/roles.guard';
-import { Roles } from '../auth/decorators/roles.decorator';
 import { PaginationDto } from '../common/dto/pagination.dto';
 
 @Controller('sales')
@@ -63,12 +59,6 @@ export class SalesController {
         return { data, total: data.length };
     }
 
-    @Get('summary')
-    @UseGuards(JwtAuthGuard)
-    getSummary(@Req() req) {
-        return this.salesService.getSummary(req.user.shopId);
-    }
-
     @Get('dashboard')
     @UseGuards(JwtAuthGuard)
     getDashboardStats(
@@ -101,26 +91,10 @@ export class SalesController {
         );
     }
 
-    @Get('today')
-    @UseGuards(JwtAuthGuard)
-    getTodaySales(@Req() req) {
-        return this.salesService.getTodaySales(req.user.shopId);
-    }
-
     @Get(':id')
     @UseGuards(JwtAuthGuard, ShopOwns('sales', 'id', 'admins'))   // เฉพาะพนักงาน: บิลมีข้อมูลลูกค้า
     async findOne(@Param('id') id: string) {
         const sale = await this.salesService.findOne(+id);
-        if (!sale) {
-            throw new HttpException('Sale not found', HttpStatus.NOT_FOUND);
-        }
-        return sale;
-    }
-
-    @Get('bill/:billNumber')
-    @UseGuards(JwtAuthGuard)   // เฉพาะพนักงาน
-    async findByBillNumber(@Param('billNumber') billNumber: string, @Req() req) {
-        const sale = await this.salesService.findByBillNumber(billNumber, req.user.shopId);
         if (!sale) {
             throw new HttpException('Sale not found', HttpStatus.NOT_FOUND);
         }
@@ -136,25 +110,4 @@ export class SalesController {
         }, req.user.shopName, req.user.shopId);
     }
 
-    @Put(':id')
-    @UseGuards(JwtAuthGuard, RolesGuard, ShopOwns('sales', 'id', 'admins'))
-    @Roles('admin')
-    async update(@Param('id') id: string, @Body() updateSaleDto: UpdateSaleDto) {
-        const sale = await this.salesService.update(+id, updateSaleDto);
-        if (!sale) {
-            throw new HttpException('Sale not found', HttpStatus.NOT_FOUND);
-        }
-        return sale;
-    }
-
-    @Delete(':id')
-    @UseGuards(JwtAuthGuard, RolesGuard, ShopOwns('sales', 'id', 'admins'))
-    @Roles('admin')
-    async delete(@Param('id') id: string) {
-        const success = await this.salesService.delete(+id);
-        if (!success) {
-            throw new HttpException('Failed to delete sale', HttpStatus.INTERNAL_SERVER_ERROR);
-        }
-        return { success: true };
-    }
 }

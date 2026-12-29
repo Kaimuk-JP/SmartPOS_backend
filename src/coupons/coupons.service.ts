@@ -190,19 +190,6 @@ export class CouponsService {
         return { valid: true, discount, message: 'ใช้คูปองสำเร็จ' };
     }
 
-    async useCoupon(code: string, shopId?: string): Promise<boolean> {
-        const coupon = await this.findByCode(code, shopId);
-        if (!coupon) return false;
-
-        const { error } = await this.supabaseService
-            .getClient()
-            .from('coupons')
-            .update({ current_usage: coupon.usedCount + 1 }) // Mapped to current_usage
-            .eq('id', coupon.id);
-
-        return !error;
-    }
-
     private mapToCoupon(data: Record<string, unknown>): Coupon {
         return {
             id: data.id as number,

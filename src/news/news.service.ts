@@ -67,24 +67,6 @@ export class NewsService {
         return (data || []).map(item => this.mapToNews(item));
     }
 
-    async findPublished(shopId?: string): Promise<News[]> {
-        let query = this.supabaseService
-            .getClient()
-            .from('news')
-            .select('*')
-            .eq('is_published', true)
-            .order('created_at', { ascending: false });
-
-        if (shopId) {
-            query = query.eq('shop_id', shopId);
-        }
-
-        const { data, error } = await query;
-
-        if (error) return [];
-        return (data || []).map(item => this.mapToNews(item));
-    }
-
     async findOne(id: number): Promise<News | null> {
         const { data, error } = await this.supabaseService
             .getClient()

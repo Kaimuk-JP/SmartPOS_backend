@@ -1,4 +1,5 @@
 import { JwtService } from '@nestjs/jwt';
+import { STAFF_ROLES } from './current-staff-role';
 
 // โทเคนของสมาชิก (ลูกค้า) แยกจากโทเคนพนักงาน: เซ็นด้วยกุญแจคนละดอก
 // จึงเอาไปใช้กับ endpoint ของพนักงานไม่ได้ (JwtAuthGuard ตรวจด้วยกุญแจหลัก) และใช้ได้เฉพาะข้อมูลของสมาชิกคนนั้น
@@ -26,7 +27,7 @@ export function verifyMemberToken(token: string): { customerId: number; shopId?:
 export function verifyStaffToken(token: string): any | null {
   try {
     const p: any = jwt.verify(token, { secret: mainSecret() });
-    return p && ['admin', 'staff', 'superadmin'].includes(p.role) ? p : null;
+    return p && STAFF_ROLES.includes(p.role) ? p : null;
   } catch {
     return null;
   }

@@ -1,6 +1,6 @@
-import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import { HttpException, HttpStatus, Injectable, InternalServerErrorException } from '@nestjs/common';
 import { SupabaseService } from '../supabase/supabase.service';
-import { CreateSaleDto, UpdateSaleDto } from './dto/sale.dto';
+import { CreateSaleDto } from './dto/sale.dto';
 import { Sale } from './interfaces/sale.interface';
 import { PaginationDto } from '../common/dto/pagination.dto';
 import { StaffLogsService } from '../staff-logs/staff-logs.service';
@@ -137,7 +137,8 @@ export class SalesService {
 
         if (error) {
             console.error('Supabase Error fetching sales:', error);
-            return { data: [], total: 0, limit, offset, nextPage: null };
+            // ตอบ error ไม่ใช่ "ไม่มีบิล" ไม่งั้นรายงานที่วนโหลดทีละหน้าจะหยุดกลางทางโดยไม่มีใครรู้
+            throw new InternalServerErrorException('โหลดบิลไม่สำเร็จ');
         }
 
         const total = count || 0;
@@ -164,23 +165,6 @@ export class SalesService {
         return this.mapToSale(data);
     }
 
-    async findByBillNumber(billNumber: string, shopId?: string): Promise<Sale | null> {
-        let query = this.supabaseService
-            .getClient()
-            .from('sales')
-            .select('*, sale_items(*), customers(*), staff:admins!inner(id, name, shop_id)')
-            .eq('bill_number', billNumber);
-
-        if (shopId) {
-            query = query.eq('staff.shop_id', shopId);
-        }
-
-        const { data, error } = await query.single();
-
-        if (error || !data) return null;
-        return this.mapToSale(data);
-    }
-
     // findByCustomer doesn't necessarily need shopId because customers can buy across shops? 
     // Wait, requirement is isolation. If a customer buys in Shop A, Admin Shop B shouldn't see it?
     // Data model: Sales have staff_id. So we CAN filter.
@@ -190,27 +174,6 @@ export class SalesService {
             .from('sales')
             .select('*, sale_items(*), staff:admins!inner(shop_id)')
             .eq('customer_id', customerId);
-
-        if (shopId) {
-            query = query.eq('staff.shop_id', shopId);
-        }
-
-        const { data, error } = await query.order('created_at', { ascending: false });
-
-        if (error) return [];
-        return (data || []).map(item => this.mapToSale(item));
-    }
-
-    async getTodaySales(shopId?: string): Promise<Sale[]> {
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-
-        let query = this.supabaseService
-            .getClient()
-            .from('sales')
-            .select('*, sale_items(*), staff:admins!inner(shop_id)')
-            .gte('created_at', today.toISOString())
-            .eq('status', 'completed');
 
         if (shopId) {
             query = query.eq('staff.shop_id', shopId);
@@ -271,116 +234,6 @@ export class SalesService {
         }
 
         return result;
-    }
-
-    async update(id: number, dto: UpdateSaleDto): Promise<Sale | null> {
-        const client = this.supabaseService.getClient();
-
-        // 1. Update sale header
-        const updateData: any = {};
-        if (dto.status) updateData.status = dto.status;
-        if (dto.customerId !== undefined) updateData.customer_id = dto.customerId;
-        if (dto.subtotal !== undefined) updateData.subtotal = dto.subtotal;
-        if (dto.discount !== undefined) updateData.discount = dto.discount;
-        if (dto.total !== undefined) updateData.total = dto.total;
-        if (dto.paymentMethod) updateData.payment_method = dto.paymentMethod;
-        if (dto.amountReceived !== undefined) updateData.amount_received = dto.amountReceived;
-        if (dto.changeAmount !== undefined) updateData.change_amount = dto.changeAmount;
-        updateData.updated_at = new Date();
-
-        const { error: headerError } = await client
-            .from('sales')
-            .update(updateData)
-            .eq('id', id);
-
-        if (headerError) {
-            console.error('Update Sale Header Error:', headerError);
-            return null;
-        }
-
-        // 2. Update items if provided
-        if (dto.items) {
-            // Delete existing items
-            const { error: deleteError } = await client
-                .from('sale_items')
-                .delete()
-                .eq('sale_id', id);
-
-            if (deleteError) {
-                console.error('Delete Sale Items Error:', deleteError);
-            } else {
-                // Insert new items
-                const saleItems = dto.items.map((item) => ({
-                    sale_id: id,
-                    product_id: item.productId,
-                    product_name: item.productName,
-                    price: Number(item.price) || 0,
-                    quantity: Number(item.quantity) || 0,
-                    subtotal: (Number(item.price) || 0) * (Number(item.quantity) || 0),
-                }));
-
-                const { error: insertError } = await client
-                    .from('sale_items')
-                    .insert(saleItems);
-
-                if (insertError) {
-                    console.error('Insert Sale Items Error:', insertError);
-                }
-            }
-        }
-
-        return this.findOne(id);
-    }
-
-    async delete(id: number): Promise<boolean> {
-        const client = this.supabaseService.getClient();
-
-        // Items are usually deleted by cascade if defined in DB, 
-        // but we'll manually ensure they are gone if not.
-        await client.from('sale_items').delete().eq('sale_id', id);
-        const { error } = await client.from('sales').delete().eq('id', id);
-
-        return !error;
-    }
-
-    async getSummary(shopId?: string): Promise<{ totalSales: number; totalAmount: number; todaySales: number; todayAmount: number }> {
-        const client = this.supabaseService.getClient();
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-
-        // 1. Total Lifetime Summary with Aggregation
-        let totalQuery = client
-            .from('sales')
-            .select('total, staff:admins!inner(shop_id)', { count: 'exact' })
-            .eq('status', 'completed');
-
-        if (shopId) {
-            totalQuery = totalQuery.eq('staff.shop_id', shopId);
-        }
-
-        const { count: totalCount, data: totalData } = await totalQuery;
-        const totalAmount = totalData?.reduce((sum, s) => sum + (Number(s.total) || 0), 0) || 0;
-
-        // 2. Today Summary with Aggregation
-        let todayQuery = client
-            .from('sales')
-            .select('total, staff:admins!inner(shop_id)', { count: 'exact' })
-            .eq('status', 'completed')
-            .gte('created_at', today.toISOString());
-
-        if (shopId) {
-            todayQuery = todayQuery.eq('staff.shop_id', shopId);
-        }
-
-        const { count: todayCount, data: todayData } = await todayQuery;
-        const todayAmount = todayData?.reduce((sum, s) => sum + (Number(s.total) || 0), 0) || 0;
-
-        return {
-            totalSales: totalCount || 0,
-            totalAmount: totalAmount,
-            todaySales: todayCount || 0,
-            todayAmount: todayAmount,
-        };
     }
 
     async getDashboardStats(viewType: string = 'daily', year?: number, month?: number, shopId?: string): Promise<any> {

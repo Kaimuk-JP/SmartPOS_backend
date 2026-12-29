@@ -25,17 +25,6 @@ export class RewardsController {
         return this.rewardsService.findPaginated(paginationDto, shopId);
     }
 
-    @Get('active')
-    @UseGuards(OptionalJwtAuthGuard)
-    findActive(@Query('shopId') queryShopId?: string, @Req() req?: any) {
-        const userShopId = req?.user?.shopId;
-        const shopId = userShopId || queryShopId;
-
-        if (!shopId) throw new HttpException('Shop ID is required', HttpStatus.BAD_REQUEST);
-
-        return this.rewardsService.findActive(shopId);
-    }
-
     @Get(':id')
     async findOne(@Param('id') id: string) {
         const reward = await this.rewardsService.findOne(+id);

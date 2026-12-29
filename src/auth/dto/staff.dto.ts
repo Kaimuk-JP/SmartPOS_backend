@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, IsOptional } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, MinLength } from 'class-validator';
 
 export class CreateStaffDto {
     @IsString()
@@ -10,7 +10,7 @@ export class CreateStaffDto {
     username: string;
 
     @IsString()
-    @IsNotEmpty()
+    @MinLength(8, { message: 'รหัสผ่านต้องยาวอย่างน้อย 8 ตัว' })
     password: string;
 
     @IsOptional()
@@ -25,6 +25,7 @@ export class UpdateStaffDto {
 
     @IsOptional()
     @IsString()
+    @MinLength(8, { message: 'รหัสผ่านต้องยาวอย่างน้อย 8 ตัว' })
     password?: string;
 
     @IsOptional()
